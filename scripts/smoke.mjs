@@ -172,6 +172,24 @@ try {
   const statsEx = await api("GET", "/api/stats?from=2026-12-01&to=2026-12-31");
   eq("阈值优秀状态", statsEx.data.goals.find(g => g.name === "阅读量")?.state, "excellent");
 
+  // ---- 热力值 / 记录页字段 ----
+  const tokenField = meta.data.fields.find(f => f.name === "Token 消耗");
+  ok("默认含 Token 消耗字段", !!tokenField && tokenField.unit === "元" && tokenField.weight < 0, JSON.stringify(tokenField));
+  const burn = await api("POST", "/api/fields", { name: "熬夜", type: "number", unit: "小时", weight: -6, target: 1, direction: "up", period: "day" });
+  eq("创建消耗型字段", burn.status, 200);
+  eq("消耗型字段分值", burn.data.weight, -6);
+  const mood = await api("POST", "/api/fields", { name: "心情", type: "select", weight: 0, direction: "none", period: "none", options: [{ label: "不错", score: 4 }, { label: "糟糕", score: -4 }] });
+  eq("选项分值保存", mood.data.optionsDetail.find(o => o.label === "不错")?.score, 4);
+  await api("PUT", `/api/entries/${eid}`, { values: { [burn.data.id]: 2, [mood.data.id]: "糟糕" } });
+  const scored = await api("GET", "/api/stats?from=2026-12-01&to=2026-12-31");
+  ok("每日热力有得分", typeof scored.data.daily[0]?.score === "number");
+  ok("消耗型字段扣分", scored.data.daily[0].scores[burn.data.id] < 0, JSON.stringify(scored.data.daily[0].scores));
+  eq("选项负分生效", scored.data.daily[0].scores[mood.data.id], -4);
+  ok("热力图固定窗口", scored.data.heatmap.length >= 300 && scored.data.heatmap.at(-1).date === scored.data.today, `len=${scored.data.heatmap.length}`);
+  ok("热力图空白日留空", scored.data.heatmap.some(d => d.score === null));
+  const hidden = await api("PUT", `/api/fields/${burn.data.id}`, { journal: false });
+  eq("记录页隐藏字段", hidden.data.journal, false);
+
   // ---- 导入文本解析（Skill 输出 → 平台）----
   const fenced = parseImportText("已整理：\n```json\n[{\"company\":\"代码块公司\"}]\n```");
   eq("导入解析：markdown 代码块", fenced.records.length, 1);

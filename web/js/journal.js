@@ -1,5 +1,5 @@
 import {
-  S, api, esc, fmtNum, ICONS, toast, openDialog, closeDialog, confirmAction,
+  S, api, esc, fmtNum, fmtSigned, ICONS, toast, openDialog, closeDialog, confirmAction,
   todayStr, addDays, startOfWeek, weekdayCN, weekdayShort, monthDayCN as md,
   fieldState, groupFields,
 } from "./core.js";
@@ -57,9 +57,10 @@ function weekStrip() {
   <div class="weekstrip">${Array.from({ length: 7 }, (_, i) => {
     const d = addDays(ws, i);
     const rec = entryFor(d);
+    const dotCls = Number(rec?.score || 0) < 0 ? " neg" : "";
     const cls = ["day-cell", rec ? "has" : "", d === today ? "today" : "", d === anchor ? "selected" : "", d > today ? "future" : ""].filter(Boolean).join(" ");
     return `<button class="${cls}" data-day="${d}" title="${md(d)} ${weekdayShort(d)}" ${d > today ? "disabled" : ""}>
-      <span class="wd">${WEEK_LABELS[i]}</span><b>${+d.slice(8, 10)}</b><span class="dot"></span>
+      <span class="wd">${WEEK_LABELS[i]}</span><b>${+d.slice(8, 10)}</b><span class="dot${dotCls}"></span>
     </button>`;
   }).join("")}</div>`;
 }
@@ -90,13 +91,29 @@ async function canLeaveComposer() {
   });
 }
 
+function chipField(f, v) {
+  const id = `c-${f.id}`;
+  const control = f.type === "select"
+    ? `<select id="${id}" data-field="${f.id}"><option value="">—</option>${(f.options || []).map(o => `<option ${String(o) === String(v ?? "") ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
+    : f.type === "boolean"
+      ? `<select id="${id}" data-field="${f.id}"><option value="">—</option><option value="1" ${String(v) === "1" ? "selected" : ""}>是</option><option value="0" ${String(v) === "0" ? "selected" : ""}>否</option></select>`
+      : `<input id="${id}" data-field="${f.id}" type="${f.type === "number" ? "number" : "text"}" step="any" inputmode="decimal" value="${esc(v ?? "")}" placeholder="—">`;
+  const tip = [f.weight ? `分值 ${fmtSigned(f.weight)}` : "不计分", f.target != null ? `目标 ${fmtNum(f.target)}${f.unit || ""}` : ""].filter(Boolean).join(" · ");
+  return `<div class="chip-field ${f.type === "select" || f.type === "boolean" ? "wide" : ""}" title="${esc(f.name)}${tip ? " · " + esc(tip) : ""}">
+    <label for="${id}">${esc(f.name)}</label>
+    ${control}
+    ${f.unit && f.type === "number" ? `<span class="unit">${esc(f.unit)}</span>` : ""}
+  </div>`;
+}
+
 function composerHTML() {
   const date = S.composerDate || todayStr();
   const e = entryFor(date);
   const vals = valuesOfEntry(e);
-  const quick = S.fields.filter(f => f.quick).slice(0, 6);
+  const journal = S.fields.filter(f => f.journal !== false);
+  const quick = journal.filter(f => f.quick).slice(0, 8);
   const quickIds = new Set(quick.map(f => f.id));
-  const rest = S.fields.filter(f => !quickIds.has(f.id));
+  const rest = journal.filter(f => !quickIds.has(f.id));
   const isToday = date === todayStr();
 
   return `<div class="card composer" id="composer">
@@ -107,26 +124,24 @@ function composerHTML() {
         <span>${weekdayShort(date)}</span>
         ${e ? `<span class="hint" style="margin-left:2px">已有记录 · 保存即更新</span>` : ""}
       </div>
-      ${e ? `<span class="hint">上次更新 ${new Date(e.updatedAt || Date.now()).toLocaleString("zh-CN", { hour12: false }).slice(5)}</span>` : ""}
-    </div>
-    <textarea class="main" id="composerSummary" rows="2" placeholder="今天做了什么？一两句话就行——投了几份简历、做了什么、学到什么…">${esc(e ? e.summary || "" : "")}</textarea>
-    <div class="quick">
-      <div class="chip-fields">
-        ${quick.map(f => `<div class="chip-field" title="${esc(f.name)}${f.target != null ? ` · 目标 ${f.target}${f.unit || ""}/${f.period === "day" ? "日" : f.period === "month" ? "月" : "周"}` : ""}">
-          <label for="c-${f.id}">${esc(f.name)}</label>
-          ${f.type === "select"
-            ? `<select id="c-${f.id}" data-field="${f.id}"><option value="">—</option>${(f.options || []).map(o => `<option ${String(o) === String(vals[f.id] ?? "") ? "selected" : ""}>${esc(o)}</option>`).join("")}</select>`
-            : `<input id="c-${f.id}" data-field="${f.id}" type="${f.type === "number" ? "number" : "text"}" step="any" inputmode="decimal" value="${esc(vals[f.id] ?? "")}" placeholder="—">`}
-          ${f.unit ? `<span class="unit">${esc(f.unit)}</span>` : ""}
-        </div>`).join("")}
+      <div style="display:flex;align-items:center;gap:12px">
+        ${e ? `<span class="hint">上次更新 ${new Date(e.updatedAt || Date.now()).toLocaleString("zh-CN", { hour12: false }).slice(5)}</span>` : ""}
+        <a class="hint-link" href="#settings">字段设置</a>
       </div>
     </div>
-    <div class="composer-more" id="composerMore">
-      ${groupFields(rest).map(([g, list]) => `<div style="grid-column:1/-1;font-size:11px;color:var(--ink-3);letter-spacing:.05em;margin-top:2px">${esc(g)}</div>` + list.map(f => `<div class="field"><label>${esc(f.name)}${f.unit ? ` · ${esc(f.unit)}` : ""}</label>${fieldInput(f, vals[f.id])}</div>`).join("")).join("")}
-      <div class="field" style="grid-column:1/-1"><label>补充 / 复盘（可选）</label><textarea class="textarea" id="composerNote" rows="2" placeholder="更细的记录、想法、卡点…">${esc(e ? e.note || "" : "")}</textarea></div>
+    <textarea class="main" id="composerSummary" rows="2" placeholder="今天做了什么？一两句话就行——投了几份简历、做了什么、学到什么…">${esc(e ? e.summary || "" : "")}</textarea>
+    ${quick.length ? `<div class="quick"><div class="chip-fields">${quick.map(f => chipField(f, vals[f.id])).join("")}</div></div>` : ""}
+    ${rest.length ? `<div class="composer-fields">
+      ${groupFields(rest).map(([g, list]) =>
+        `<div class="group-head">${esc(g)}</div>` + list.map(f => `<div class="field"><label>${esc(f.name)}${f.unit ? ` · ${esc(f.unit)}` : ""}${f.weight ? `<span class="w-tag ${f.weight < 0 ? "neg" : "pos"}">${fmtSigned(f.weight)}</span>` : ""}</label>${fieldInput(f, vals[f.id])}</div>`).join("")
+      ).join("")}
+    </div>` : ""}
+    <div class="composer-note">
+      <label>补充 / 复盘（可选）</label>
+      <textarea class="textarea" id="composerNote" rows="2" placeholder="更细的记录、想法、卡点…">${esc(e ? e.note || "" : "")}</textarea>
     </div>
     <div class="composer-foot">
-      <button class="btn ghost sm" id="toggleMore">更多字段 ${rest.length ? `<span class="mini-tag">${rest.length}</span>` : ""}</button>
+      <span class="hint">没填的字段算 0 分，不会倒扣</span>
       <span class="spacer"></span>
       <span class="unsaved" id="unsavedHint">未保存</span>
       <span class="kbd-hint"><kbd>Ctrl</kbd> + <kbd>Enter</kbd> 保存</span>
@@ -147,9 +162,14 @@ function entryHTML(e) {
   const d = e.date;
   const fields = S.fields;
   const vals = e.values || {};
-  const items = fields.filter(f => vals[f.id] !== undefined && vals[f.id] !== null && vals[f.id] !== "").map(f => pillFor(f, vals[f.id]));
+  const items = fields.filter(f => {
+    const v = vals[f.id];
+    if (v === undefined || v === null || v === "") return false;
+    return !(typeof v === "number" && v === 0);
+  }).map(f => pillFor(f, vals[f.id]));
   const shown = items.slice(0, 8);
   const more = items.length - shown.length;
+  const score = Number(e.score || 0);
   const summary = (e.summary || "").trim();
   const note = (e.note || "").trim();
   const lines = summary || note.split("\n")[0] || "（只记了指标）";
@@ -164,7 +184,7 @@ function entryHTML(e) {
     <div class="entry-body">
       <div class="entry-summary ${summary ? "" : "empty"}">${esc(lines)}</div>
       ${extraNote ? `<div class="entry-note" id="note-${e.id}">${esc(extraNote)}</div>${longNote ? `<button class="link-btn" data-expand="${e.id}">展开全文</button>` : ""}` : ""}
-      ${items.length ? `<div class="entry-pills">${shown.join("")}${more > 0 ? `<span class="pill">+${more}</span>` : ""}</div>` : ""}
+      ${(items.length || score) ? `<div class="entry-pills">${score ? `<span class="score-badge ${score > 0 ? "pos" : "neg"}">热力 ${fmtSigned(score)}</span>` : ""}${shown.join("")}${more > 0 ? `<span class="pill">+${more}</span>` : ""}</div>` : ""}
     </div>
     <div class="entry-actions">
       <button data-edit="${e.id}" title="编辑">${ICONS.edit}</button>
@@ -202,6 +222,7 @@ function statsLine() {
   if (!st) return "";
   const s = st.summary;
   return `<div class="head-side">
+    <span class="pill">本周热力 <b>${fmtSigned(s.scoreTotal)}</b></span>
     <span class="pill">连续 <b>${s.streak}</b> 天</span>
     <span class="pill">本周 <b>${s.weekDays}</b>/7</span>
     <span class="pill">累计 <b>${s.recordedDays}</b> 天</span>
@@ -294,13 +315,6 @@ function bindComposer() {
     S.composerDate = next;
     renderComposerOnly();
     document.getElementById("composerSummary")?.focus();
-  };
-
-  document.getElementById("toggleMore").onclick = () => {
-    const el = document.getElementById("composerMore");
-    el.classList.toggle("open");
-    document.getElementById("toggleMore").innerHTML = el.classList.contains("open")
-      ? "收起字段" : `更多字段 <span class="mini-tag">${S.fields.filter(f => !S.fields.filter(x => x.quick).slice(0, 6).includes(f)).length}</span>`;
   };
 
   document.getElementById("saveEntry").onclick = saveComposer;

@@ -1,6 +1,6 @@
 import {
-  S, api, esc, fmtNum, ICONS, toast, openDialog, closeDialog, confirmAction,
-  refreshMeta, groupFields, typeLabel, aggLabel, directionLabel, periodLabel,
+  S, api, esc, fmtNum, fmtSigned, ICONS, toast, openDialog, closeDialog, confirmAction,
+  refreshMeta, typeLabel, aggLabel, directionLabel, periodLabel,
   todayStr, diffDays,
 } from "./core.js";
 
@@ -17,16 +17,23 @@ function groupOrder() {
   return order;
 }
 
+function parseOptionLines(text) {
+  return String(text || "").split(/\n+/).map(line => line.trim()).filter(Boolean).map(line => {
+    const m = /^(.*?)[\s:：,，=]+(-?\d+(?:\.\d+)?)$/.exec(line);
+    return m && m[1].trim() ? { label: m[1].trim(), score: Number(m[2]) } : { label: line, score: 0 };
+  });
+}
+
 function fieldRows() {
   return groupOrder().map(g => {
     const list = S.fields.filter(f => f.group === g);
-    return `<tr><td colspan="6" style="padding-top:16px;padding-bottom:6px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);background:var(--bg-soft)">${esc(g)}</td></tr>
+    return `<tr><td colspan="6" class="group-row">${esc(g)}</td></tr>
       ${list.map((f, i) => `<tr data-fid="${f.id}">
-        <td><span class="fname">${esc(f.name)}</span><span class="mini-tag">${typeLabel(f.type)}</span>${f.quick ? '<span class="mini-tag on">快捷</span>' : ""}</td>
+        <td><span class="fname">${esc(f.name)}</span><span class="mini-tag">${typeLabel(f.type)}</span>${f.quick ? '<span class="mini-tag on">置顶</span>' : ""}${Object.values(f.optionScores || {}).some(v => v) ? '<span class="mini-tag">选项分</span>' : ""}</td>
+        <td><span class="weight ${f.weight > 0 ? "pos" : f.weight < 0 ? "neg" : ""}">${fmtSigned(f.weight)}</span></td>
         <td class="muted">${esc(aggLabel(f.agg))}${f.unit ? " · " + esc(f.unit) : ""}</td>
         <td class="muted">${f.target === null || f.target === undefined ? "—" : thresholdText(f)}</td>
-        <td class="muted">${directionLabel(f.direction)}</td>
-        <td class="muted">${f.options?.length ? esc(f.options.join(" / ")).slice(0, 40) : "—"}</td>
+        <td><button class="mini-btn ${f.journal ? "on" : ""}" data-journal="${f.id}" title="点击切换是否在记录页显示">${f.journal ? "显示" : "隐藏"}</button></td>
         <td class="ops">
           <button data-move="-1" title="上移" ${i === 0 ? "disabled style=opacity:.25" : ""}>${ICONS.up}</button>
           <button data-move="1" title="下移" ${i === list.length - 1 ? "disabled style=opacity:.25" : ""}>${ICONS.down}</button>
@@ -49,7 +56,7 @@ export async function renderSettings() {
 
   host.innerHTML = `
     <div class="page-head">
-      <div><h1>设置</h1><p class="sub">字段就是你想记录的东西。随时加、改、停，历史数据都保留。</p></div>
+      <div><h1>设置</h1><p class="sub">字段就是你想记录的东西。分值决定它在热力值里的权重，记录页显示哪些也在这里控制。</p></div>
       <div class="head-side"><button class="btn primary" id="addField">${ICONS.plus}新增字段</button></div>
     </div>
 
@@ -66,11 +73,11 @@ export async function renderSettings() {
 
       <div class="panel">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px">
-          <div><h2>字段</h2><p class="desc" style="margin-bottom:0">填什么、怎么统计、要不要设阈值，都在这里定义。阈值达到 / 未达会以不同颜色展示。</p></div>
+          <div><h2>字段</h2><p class="desc" style="margin-bottom:0">填什么、怎么统计、分值多少、要不要出现在记录页，都在这里定义。阈值达到 / 未达会以不同颜色展示。</p></div>
         </div>
         <div class="table-wrap" style="box-shadow:none;border-radius:10px">
           <table class="field-table">
-            <thead><tr><th>字段</th><th>统计</th><th>阈值</th><th>方向</th><th>选项</th><th></th></tr></thead>
+            <thead><tr><th>字段</th><th>分值</th><th>统计</th><th>阈值</th><th>记录页</th><th></th></tr></thead>
             <tbody>${fieldRows()}</tbody>
           </table>
         </div>
@@ -82,6 +89,18 @@ export async function renderSettings() {
             <button class="btn ghost sm" data-purge="${f.id}" style="color:var(--danger)">彻底删除</button>
           </div>`).join("")}</div>
         </details>` : ""}
+      </div>
+
+      <div class="panel">
+        <h2>热力值怎么算</h2>
+        <p class="desc">每天的热力值 = 当天所有字段得分之和。没填的字段算 0 分，不倒扣。</p>
+        <div class="rules">
+          <div><b>正向字段（分值 &gt; 0）</b> — 越高越好：得分 = 分值 × min(值 ÷ 阈值, 1)，达到优秀值再 ×1.25；「越低越好」的上限型字段超过阈值后按比例递减。</div>
+          <div><b>消耗型字段（分值 &lt; 0）</b> — 如熬夜、Token 消耗：0 不扣分，达到阈值扣满分值，超过最多按 1.5 倍扣。</div>
+          <div><b>下拉字段</b> — 每个选项可单独设分，例如「精力充沛 +6 / 低落 −5」，此时选项分优先于字段分值。</div>
+          <div><b>文本 / 是·否</b> — 填了（或选「是」）即得该字段分值。</div>
+          <div class="hint">分值随时可改，历史记录会按新规则重新计算。</div>
+        </div>
       </div>
 
       <div class="panel">
@@ -99,8 +118,8 @@ export async function renderSettings() {
         <h2>怎么用</h2>
         <p class="desc" style="margin-bottom:10px">这个台账不设「必须完成」。它只做三件事：</p>
         <div style="display:grid;gap:8px;font-size:12.5px;color:var(--ink-2);line-height:1.7">
-          <div><b style="color:var(--ink)">1. 记录</b> — 每天写一句做了什么，顺手填几个想跟踪的数字。没有记录的日子不会扣分。</div>
-          <div><b style="color:var(--ink)">2. 看趋势</b> — 概览页把记录变成热力、趋势和目标进度，帮你看清时间花在哪。</div>
+          <div><b style="color:var(--ink)">1. 记录</b> — 每天写一句做了什么，顺手填几个想跟踪的字段。没填的字段算 0 分，不会倒扣。</div>
+          <div><b style="color:var(--ink)">2. 看趋势</b> — 概览页把记录折算成热力值，再看趋势和目标进度，帮你看清时间花在哪。</div>
           <div><b style="color:var(--ink)">3. 管投递</b> — 截图交给 AI 整理成 JSON，导入投递页，自动统计回应率、面试和 Offer。</div>
         </div>
       </div>
@@ -122,6 +141,18 @@ export async function renderSettings() {
   host.querySelectorAll("[data-del-field]").forEach(b => {
     b.onclick = () => archiveFlow(S.allFields.find(f => f.id === Number(b.dataset.delField)));
   });
+  host.querySelectorAll("[data-journal]").forEach(b => {
+    b.onclick = async () => {
+      const f = S.allFields.find(x => x.id === Number(b.dataset.journal));
+      if (!f) return;
+      try {
+        await api(`/api/fields/${f.id}`, { method: "PUT", body: { journal: !f.journal } });
+        await refreshMeta();
+        await renderSettings();
+        toast(f.journal ? "已从记录页隐藏" : "已在记录页显示", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+  });
   host.querySelectorAll("[data-restore]").forEach(b => {
     b.onclick = async () => {
       await api(`/api/fields/${b.dataset.restore}/restore`, { method: "POST" });
@@ -139,7 +170,6 @@ export async function renderSettings() {
       const dir = Number(b.dataset.move);
       const list = S.fields.slice();
       const idx = list.findIndex(f => f.id === id);
-      // 同组内移动
       const group = list[idx].group;
       const groupList = list.filter(f => f.group === group);
       const gi = groupList.findIndex(f => f.id === id);
@@ -189,11 +219,16 @@ async function purgeFlow(field) {
 export function openFieldDialog(field) {
   const isEdit = !!field;
   const f = field || {
-    name: "", group: "记录", type: "number", unit: "", options: [], agg: "sum",
-    direction: "up", period: "week", target: null, excellent: null, quick: true,
+    name: "", group: "记录", type: "number", unit: "", options: [], optionsDetail: [],
+    agg: "sum", direction: "up", period: "week", target: null, excellent: null,
+    quick: true, journal: true, weight: 5,
   };
   const dlg = document.getElementById("fieldDialog");
   const groups = [...new Set([...groupOrder(), "记录", "求职", "收入", "创作", "身体", "状态"])];
+  const optionText = (f.optionsDetail && f.optionsDetail.length
+    ? f.optionsDetail
+    : (f.options || []).map(label => ({ label, score: 0 })))
+    .map(o => o.score ? `${o.label} ${o.score}` : o.label).join("\n");
 
   dlg.innerHTML = `<div class="dialog-panel">
     <div class="dialog-head">
@@ -221,12 +256,18 @@ export function openFieldDialog(field) {
         </select></div>
         <div class="field"><label>达标值</label><input class="input" id="fdTarget" type="number" step="any" value="${f.target ?? ""}" placeholder="留空则不设阈值"></div>
         <div class="field"><label>优秀值（可选）</label><input class="input" id="fdExcellent" type="number" step="any" value="${f.excellent ?? ""}" placeholder="留空则只有达标 / 未达标"></div>
-        <div class="field"><label>快捷录入</label>
-          <label class="switch" style="height:38px"><input type="checkbox" id="fdQuick" ${f.quick ? "checked" : ""}><i></i><span>显示在记录页顶部</span></label>
+        <div class="field"><label>分值（热力权重）</label><input class="input" id="fdWeight" type="number" step="any" value="${f.weight ?? 5}" placeholder="正数加分，负数扣分">
+          <span class="hint">正数 = 好行为加分；负数 = 消耗 / 扣分；0 = 只记录</span>
+        </div>
+        <div class="field"><label>显示</label>
+          <label class="switch" style="height:38px"><input type="checkbox" id="fdJournal" ${f.journal === false ? "" : "checked"}><i></i><span>在记录页显示</span></label>
+        </div>
+        <div class="field"><label>置顶</label>
+          <label class="switch" style="height:38px"><input type="checkbox" id="fdQuick" ${f.quick ? "checked" : ""}><i></i><span>放在记录页顶部</span></label>
         </div>
         <div class="field full" id="fdOptionsWrap" style="${f.type === "select" ? "" : "display:none"}">
-          <label>下拉选项（用逗号分隔）</label>
-          <input class="input" id="fdOptions" value="${esc((f.options || []).join("，"))}" placeholder="精力充沛，正常，有点累，低落">
+          <label>下拉选项（每行一个，可带分值：<code>精力充沛 6</code>）</label>
+          <textarea class="textarea" id="fdOptions" rows="4" style="min-height:96px" placeholder="精力充沛 6&#10;正常 3&#10;有点累 -1&#10;低落 -5">${esc(optionText)}</textarea>
         </div>
         <div class="full"><div class="threshold-preview" id="fdPreview"></div></div>
       </div>
@@ -251,17 +292,36 @@ export function openFieldDialog(field) {
     const target = $("#fdTarget").value;
     const excellent = $("#fdExcellent").value;
     const unit = $("#fdUnit").value;
+    const weight = Number($("#fdWeight").value) || 0;
     const name = $("#fdName").value || "这个字段";
-    if (!target) { $("#fdPreview").innerHTML = `${esc(name)}：不设阈值，只做记录与统计。`; return; }
-    if (dir === "none") { $("#fdPreview").innerHTML = `<b>${esc(name)}</b>：只记录和统计，不做达标判定。`; return; }
+    const scoreNote = weight > 0
+      ? `达标得 <b>${fmtNum(weight)}</b> 分，优秀得 <b>${fmtNum(Math.round(weight * 12.5) / 10)}</b> 分`
+      : weight < 0
+        ? `达到阈值扣 <b>${fmtNum(weight)}</b> 分，最多扣 <b>${fmtNum(Math.round(weight * 15) / 10)}</b> 分`
+        : "不计入热力值";
+    let demo = "";
+    if (type === "select") {
+      const opts = parseOptionLines($("#fdOptions").value);
+      if (opts.some(o => o.score)) {
+        demo = `<div class="threshold-demo">${opts.map(o => `<span class="pill ${o.score > 0 ? "pass" : o.score < 0 ? "over" : ""}">${esc(o.label)} ${fmtSigned(o.score)}</span>`).join("")}</div>`;
+      }
+    }
+    if (!target) {
+      $("#fdPreview").innerHTML = `<b>${esc(name)}</b>：不设阈值，只做记录。${scoreNote}。${demo}`;
+      return;
+    }
+    if (dir === "none") {
+      $("#fdPreview").innerHTML = `<b>${esc(name)}</b>：只记录和统计，不做达标判定。${scoreNote}。${demo}`;
+      return;
+    }
     const op = dir === "down" ? "≤" : "≥";
     const per = { day: "每天", week: "每周", month: "每月", none: "本期" }[period] || "本期";
     const sample = dir === "down"
       ? `<span class="pill over">超出 ${esc(target)}${esc(unit)}</span><span class="pill pass">达标</span>${excellent ? `<span class="pill excellent">优秀 ${esc(excellent)}${esc(unit)}</span>` : ""}`
       : `<span class="pill below">未达标</span><span class="pill pass">达标 ${esc(target)}${esc(unit)}</span>${excellent ? `<span class="pill excellent">优秀 ${esc(excellent)}${esc(unit)}</span>` : ""}`;
-    $("#fdPreview").innerHTML = `<b>${esc(name)}</b>：${per} ${op} <b>${esc(target)}${esc(unit)}</b> 视为达标${excellent ? `，${dir === "down" ? "≤" : "≥"} <b>${esc(excellent)}${esc(unit)}</b> 视为优秀` : ""}。<div class="threshold-demo">${sample}</div>`;
+    $("#fdPreview").innerHTML = `<b>${esc(name)}</b>：${per} ${op} <b>${esc(target)}${esc(unit)}</b> 视为达标${excellent ? `，${dir === "down" ? "≤" : "≥"} <b>${esc(excellent)}${esc(unit)}</b> 视为优秀` : ""}。${scoreNote}。<div class="threshold-demo">${sample}</div>${demo}`;
   };
-  dlg.querySelectorAll("input,select").forEach(el => el.addEventListener("input", updatePreview));
+  dlg.querySelectorAll("input,select,textarea").forEach(el => el.addEventListener("input", updatePreview));
   $("#fdType").onchange = () => {
     $("#fdOptionsWrap").style.display = $("#fdType").value === "select" ? "" : "none";
     updatePreview();
@@ -283,8 +343,10 @@ export function openFieldDialog(field) {
       period: $("#fdPeriod").value,
       target: $("#fdTarget").value === "" ? null : Number($("#fdTarget").value),
       excellent: $("#fdExcellent").value === "" ? null : Number($("#fdExcellent").value),
+      weight: $("#fdWeight").value === "" ? 0 : Number($("#fdWeight").value),
+      journal: $("#fdJournal").checked,
       quick: $("#fdQuick").checked,
-      options: $("#fdOptions").value.split(/[,，]/).map(s => s.trim()).filter(Boolean),
+      options: parseOptionLines($("#fdOptions").value),
     };
     if (!body.name) { toast("字段名不能为空", "err"); $("#fdName").focus(); return; }
     try {
@@ -303,4 +365,3 @@ export function openFieldDialog(field) {
   openDialog("fieldDialog");
   setTimeout(() => $("#fdName")?.focus(), 60);
 }
-

@@ -4,7 +4,7 @@ export const S = {
   entries: [], stats: null, apps: [], appStats: null,
   page: "journal",
   composerDate: null,
-  trendField: null,
+  trendField: "score",
   range: { key: "week", from: null, to: null },
   chartInstances: [],
 };
@@ -38,6 +38,12 @@ export function fmtCompact(v) {
   const n = Number(v) || 0;
   if (n >= 10000) return (Math.round(n / 1000) / 10) + "万";
   return fmtNum(n);
+}
+
+export function fmtSigned(v) {
+  const n = Number(v) || 0;
+  if (Math.abs(n) < 0.05) return "0";
+  return (n > 0 ? "+" : "") + fmtNum(n);
 }
 
 export const ICONS = {

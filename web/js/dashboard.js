@@ -1,6 +1,6 @@
 import {
-  S, api, esc, fmtNum, fmtCompact, ICONS, toast, disposeCharts,
-  todayStr, addDays, startOfWeek, startOfMonth, monthDayCN, weekdayShort,
+  S, api, esc, fmtNum, fmtSigned, ICONS,
+  todayStr, addDays, startOfWeek, startOfMonth, monthDayCN,
 } from "./core.js";
 
 const RANGES = [
@@ -24,6 +24,7 @@ function rangeOf(key) {
 
 const PALETTE = ["#2f6b58", "#6b8fb8", "#c98a4b", "#9a7bb0", "#7a9a6d", "#b8788a", "#8b8a81"];
 let themeReady = false;
+
 function ensureTheme() {
   if (themeReady || typeof echarts === "undefined") return;
   echarts.registerTheme("ledger", {
@@ -37,10 +38,15 @@ function ensureTheme() {
 
 function chart(id, option) {
   const el = document.getElementById(id);
-  if (!el || typeof echarts === "undefined") return;
-  const inst = echarts.init(el, "ledger", { renderer: "canvas" });
+  if (!el || typeof echarts === "undefined") return null;
+  let inst = echarts.getInstanceByDom(el);
+  if (!inst) {
+    inst = echarts.init(el, "ledger", { renderer: "canvas" });
+    S.chartInstances.push(inst);
+  }
   inst.setOption(option, true);
-  S.chartInstances.push(inst);
+  inst.resize();
+  return inst;
 }
 
 function tooltipBase() {
@@ -53,14 +59,16 @@ function tooltipBase() {
   };
 }
 
+const round1 = n => Math.round((Number(n) || 0) * 10) / 10;
+
 function kpiHTML(stats, apps) {
   const s = stats.summary;
-  const avgChars = s.entryCount ? Math.round(s.chars / s.entryCount) : 0;
+  const avg = s.entryCount ? round1(s.scoreTotal / s.entryCount) : 0;
   const active = (apps.statusCounts["面试"] || 0) + (apps.statusCounts["沟通中"] || 0) + (apps.statusCounts["已查看"] || 0);
   return `<div class="kpis">
-    <div class="kpi accent"><div class="k">连续记录</div><div class="v">${s.streak}<small>天</small></div><div class="s">最佳 <b>${s.bestStreak} 天</b></div></div>
+    <div class="kpi accent"><div class="k">本期热力值</div><div class="v">${fmtSigned(avg)}<small>/天</small></div><div class="s">累计 <b>${fmtSigned(s.scoreTotal)}</b> · 最高 <b>${fmtSigned(s.scoreBest)}</b></div></div>
+    <div class="kpi"><div class="k">连续记录</div><div class="v">${s.streak}<small>天</small></div><div class="s">最佳 <b>${s.bestStreak} 天</b></div></div>
     <div class="kpi"><div class="k">本期记录</div><div class="v">${s.entryCount}<small>天</small></div><div class="s">本周 <b>${s.weekDays}</b>/7 · 本月 <b>${s.monthDays}</b></div></div>
-    <div class="kpi"><div class="k">记录字数</div><div class="v">${fmtCompact(s.chars)}</div><div class="s">平均 <b>${avgChars}</b> 字/天</div></div>
     <div class="kpi"><div class="k">投递</div><div class="v">${apps.total}<small>份</small></div><div class="s">本周 <b>+${apps.thisWeek}</b> · 本月 <b>${apps.thisMonth}</b></div></div>
     <div class="kpi"><div class="k">有回应</div><div class="v">${apps.responseRate}<small>%</small></div><div class="s">面试 <b>${apps.interviews}</b> 场</div></div>
     <div class="kpi"><div class="k">Offer</div><div class="v">${apps.offers}<small>个</small></div><div class="s">进行中 <b>${active}</b></div></div>
@@ -78,9 +86,10 @@ function goalsHTML(stats) {
     const target = fmtNum(g.target);
     const stateText = { excellent: "优秀", pass: "达标", below: "未达标", over: "超标", none: "" }[g.state] || "";
     const pct = g.pct === null ? 0 : Math.max(0, Math.min(100, g.pct));
+    const weight = g.weight ? ` · 分值 ${fmtSigned(g.weight)}` : "";
     return `<div class="goal">
       <div class="goal-top">
-        <div><span class="goal-name">${esc(g.name)}</span> <span class="goal-meta">${esc(g.periodLabel)} · 目标 ${target}${esc(g.unit || "")}</span></div>
+        <div><span class="goal-name">${esc(g.name)}</span> <span class="goal-meta">${esc(g.periodLabel)} · 目标 ${target}${esc(g.unit || "")}${weight}</span></div>
         <span class="goal-value ${g.state}">${val}${g.value !== null ? esc(g.unit || "") : ""}${stateText ? ` · ${stateText}` : ""}</span>
       </div>
       <div class="bar"><i class="${g.state}" style="width:${pct}%"></i></div>
@@ -92,67 +101,152 @@ function goalsHTML(stats) {
     </div><div class="goals">${rows}</div>`;
 }
 
-function trendOptions(entries, field) {
-  const daily = entries.slice().reverse().map(e => {
-    const v = e.values[field.id];
-    return { date: e.date, v: v === undefined || v === "" ? null : Number(v) };
-  });
-  // 只保留有值的点，中间断点用 null
-  const labels = daily.map(d => d.date.slice(5));
-  const data = daily.map(d => d.v);
-  const sum = data.filter(v => v !== null).reduce((a, b) => a + b, 0);
-  const filled = data.filter(v => v !== null).length;
+function heatOption(stats) {
+  const heatFrom = stats.heatFrom || addDays(todayStr(), -365);
+  const heatTo = stats.heatTo || todayStr();
+  const heat = (stats.heatmap || []).filter(d => d.score !== null);
+  const maxAbs = Math.max(5, ...heat.map(d => Math.abs(d.score)), 0);
+  const lim = Math.ceil(maxAbs);
+  const byDate = new Map(heat.map(d => [d.date, d]));
   return {
-    title: { text: "", show: false },
-    grid: { left: 10, right: 14, top: 18, bottom: 6, containLabel: true },
+    animationDuration: 300,
+    tooltip: {
+      ...tooltipBase(),
+      formatter: p => {
+        const d = byDate.get(p.value[0]);
+        if (!d) return `<b>${p.value[0]}</b><br/>没有记录`;
+        return `<b>${d.date}</b><br/>热力 <b>${fmtSigned(d.score)}</b> · 填了 ${d.filled} 项`;
+      },
+    },
+    visualMap: {
+      min: -lim, max: lim, show: false,
+      inRange: { color: ["#b8564e", "#dfc7c3", "#f2f1ec", "#cfe0d8", "#2f6b58"] },
+    },
+    calendar: {
+      top: 28, left: 36, right: 12, bottom: 4,
+      range: [heatFrom, heatTo],
+      cellSize: ["auto", 14],
+      splitLine: { show: false },
+      itemStyle: { color: "#f6f6f2", borderWidth: 2, borderColor: "#fff" },
+      dayLabel: { firstDay: 1, nameMap: "一二三四五六日", color: "#8b8a81", fontSize: 10, margin: 6 },
+      monthLabel: { color: "#57564f", fontSize: 10.5 },
+      yearLabel: { show: false },
+    },
+    series: [{
+      type: "heatmap", coordinateSystem: "calendar",
+      data: heat.map(d => [d.date, d.score]),
+      itemStyle: { borderRadius: 2 },
+      emphasis: { itemStyle: { borderColor: "#1b1b18", borderWidth: 1 } },
+    }],
+  };
+}
+
+function dailyOption(stats) {
+  const daily = stats.daily || [];
+  const fieldName = id => (stats.fields.find(f => String(f.id) === String(id))?.name) || "字段";
+  return {
+    animationDuration: 300,
+    grid: { left: 12, right: 16, top: 18, bottom: 6, containLabel: true },
     tooltip: {
       ...tooltipBase(), trigger: "axis",
+      axisPointer: { type: "shadow", shadowStyle: { color: "rgba(47,107,88,.06)" } },
       formatter: p => {
         const d = daily[p[0].dataIndex];
-        return `<b>${d.date}</b><br/>${esc(field.name)}：${d.v === null ? "未记录" : fmtNum(d.v) + (field.unit || "")}`;
+        if (!d) return "";
+        const parts = Object.entries(d.scores || {})
+          .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6)
+          .map(([fid, sc]) => `${esc(fieldName(fid))} <b>${fmtSigned(sc)}</b>`).join("<br/>");
+        return `<b>${d.date}</b> · 热力 <b>${fmtSigned(d.score)}</b>${parts ? `<br/>${parts}` : ""}`;
       },
     },
     xAxis: {
-      type: "category", data: labels, boundaryGap: false,
+      type: "category", data: daily.map(d => d.date.slice(5)),
       axisLine: { lineStyle: { color: "#e7e6e0" } }, axisTick: { show: false },
-      axisLabel: { color: "#8b8a81", fontSize: 10, interval: Math.max(0, Math.floor(labels.length / 8) - 1) },
+      axisLabel: { color: "#8b8a81", fontSize: 10, hideOverlap: true, interval: "auto" },
     },
     yAxis: {
-      type: "value", axisLabel: { color: "#8b8a81", fontSize: 10 }, splitLine: { lineStyle: { color: "#f0efeb" } },
+      type: "value",
+      axisLabel: { color: "#8b8a81", fontSize: 10 },
+      splitLine: { lineStyle: { color: "#f0efeb" } },
+    },
+    dataZoom: daily.length > 45 ? [{ type: "inside", start: 60, end: 100 }] : [],
+    series: [{
+      name: "热力值", type: "bar", data: daily.map(d => ({
+        value: d.score,
+        itemStyle: {
+          color: d.score > 0 ? "#2f6b58" : d.score < 0 ? "#b8564e" : "#d7d6ce",
+          borderRadius: d.score >= 0 ? [4, 4, 0, 0] : [0, 0, 4, 4],
+        },
+      })),
+      barMaxWidth: 22,
+    }],
+  };
+}
+
+function trendOption(daily, entries, key) {
+  const byDate = new Map(entries.map(e => [e.date, e]));
+  const isScore = key === "score";
+  const field = isScore ? null : (S.fields || []).find(f => String(f.id) === String(key)) || null;
+  const name = isScore ? "热力值" : field?.name || "指标";
+  const unit = isScore ? "" : field?.unit || "";
+  const color = isScore ? "#2f6b58" : "#6b8fb8";
+  const data = daily.map(d => {
+    if (isScore) return d.score;
+    const v = byDate.get(d.date)?.values?.[field?.id];
+    return v === undefined || v === "" ? null : Number(v);
+  });
+  return {
+    animationDuration: 300,
+    grid: { left: 6, right: 14, top: 20, bottom: 4, containLabel: true },
+    tooltip: {
+      ...tooltipBase(), trigger: "axis",
+      formatter: p => {
+        const i = p[0].dataIndex;
+        const v = data[i];
+        return `<b>${daily[i].date}</b><br/>${esc(name)} <b>${v === null || v === undefined ? "未记录" : fmtNum(v)}</b>${unit ? esc(unit) : ""}`;
+      },
+    },
+    xAxis: {
+      type: "category", data: daily.map(d => d.date.slice(5)), boundaryGap: false,
+      axisLine: { lineStyle: { color: "#e7e6e0" } }, axisTick: { show: false },
+      axisLabel: { color: "#8b8a81", fontSize: 10, hideOverlap: true },
+    },
+    yAxis: {
+      type: "value", scale: !isScore,
+      axisLabel: { color: "#8b8a81", fontSize: 10 },
+      splitLine: { lineStyle: { color: "#f0efeb" } },
     },
     series: [{
-      type: "line", data, smooth: 0.28, symbol: "circle", symbolSize: 5, showSymbol: labels.length < 45,
-      connectNulls: false,
-      lineStyle: { width: 2, color: "#2f6b58" },
-      itemStyle: { color: "#2f6b58", borderColor: "#fff", borderWidth: 1.5 },
+      name, type: "line", data, smooth: true, connectNulls: false,
+      showSymbol: false, symbolSize: 5,
+      lineStyle: { width: 2, color },
+      itemStyle: { color },
       areaStyle: {
         color: new echarts.graphic.LinearGradient(0, 0, 0, 1, [
-          { offset: 0, color: "rgba(47,107,88,.22)" },
-          { offset: 1, color: "rgba(47,107,88,0)" },
+          { offset: 0, color: color + "33" }, { offset: 1, color: color + "00" },
         ]),
       },
-    }],
-    graphic: [{
-      type: "text", left: 12, top: 2,
-      style: { text: `合计 ${fmtNum(sum)}${field.unit || ""} · 记录 ${filled} 天`, fill: "#8b8a81", fontSize: 11 },
+      markLine: isScore ? {
+        silent: true, symbol: "none",
+        data: [{ yAxis: 0 }],
+        lineStyle: { color: "#cfcec7", type: "dashed" },
+        label: { show: false },
+      } : undefined,
     }],
   };
 }
 
 function paint(stats, apps, entries) {
-  disposeCharts();
   ensureTheme();
-  const host = document.getElementById("page-dashboard");
-  const range = S.range;
-  const numericFields = S.fields.filter(f => f.type === "number" && entries.some(e => e.values[f.id] !== undefined));
-  if (!S.trendField || !numericFields.find(f => f.id === S.trendField)) S.trendField = numericFields[0]?.id || null;
-  const trendField = numericFields.find(f => f.id === S.trendField) || null;
-
+  const range = { from: S.range.from, to: S.range.to };
   const rangeLabel = range.from === range.to ? monthDayCN(range.from) : `${monthDayCN(range.from)} – ${monthDayCN(range.to)}`;
+  const numericFields = (stats.fields || []).filter(f => f.type === "number");
+  const trendKey = S.trendField ?? "score";
 
+  const host = document.getElementById("page-dashboard");
   host.innerHTML = `
     <div class="page-head">
-      <div><h1>概览</h1><p class="sub">你的记录会自动汇总成趋势、热力和目标进度。数据不会催你，只如实呈现。</p></div>
+      <div><h1>概览</h1><p class="sub">记录会自动折算成热力值：好行为加分，消耗型行为扣分。数据不催你，只如实呈现。</p></div>
       <div class="head-side"><a class="btn sm" href="#journal">${ICONS.edit}去记录</a></div>
     </div>
     <div class="range-bar">
@@ -162,21 +256,24 @@ function paint(stats, apps, entries) {
     ${kpiHTML(stats, apps)}
     <div class="chart-grid">
       <div class="chart-card wide">
-        <div class="chart-head"><div><h3>记录热力</h3><p>最近半年每天记录了多少个字段，颜色越深越充实</p></div></div>
+        <div class="chart-head">
+          <div><h3>状态热力</h3><p>过去一年每天的行为分 · 红=消耗，灰=无记录，越绿越充实</p></div>
+          <div class="heat-legend"><i class="lg neg"></i>消耗<i class="lg zero"></i>0<i class="lg pos"></i>加分</div>
+        </div>
         <div class="chart tall" id="chHeat"></div>
       </div>
       <div class="chart-card">
-        <div class="chart-head"><div><h3>记录密度</h3><p>本期每天填写的字段数与文字量</p></div></div>
+        <div class="chart-head"><div><h3>每日热力</h3><p>本期每天的得分，鼠标悬停看明细</p></div></div>
         <div class="chart" id="chDensity"></div>
       </div>
       <div class="chart-card">
         <div class="chart-head"><div><h3>目标进度</h3><p>按每个字段自己的周期计算</p></div></div>
-        <div style="max-height:290px;overflow:auto;padding-right:4px">${goalsHTML(stats)}</div>
+        <div class="goals-wrap">${goalsHTML(stats)}</div>
       </div>
       <div class="chart-card wide">
         <div class="chart-head">
-          <div><h3>指标趋势</h3><p>选一个指标看每天的记录</p></div>
-          <div class="trend-fields">${numericFields.slice(0, 8).map(f => `<button data-trend="${f.id}" class="${f.id === S.trendField ? "on" : ""}">${esc(f.name)}</button>`).join("") || ""}</div>
+          <div><h3>指标趋势</h3><p>选一个指标看每天的变化</p></div>
+          <div class="trend-fields">${`<button data-trend="score" class="${trendKey === "score" ? "on" : ""}">热力值</button>`}${numericFields.slice(0, 8).map(f => `<button data-trend="${f.id}" class="${String(trendKey) === String(f.id) ? "on" : ""}">${esc(f.name)}</button>`).join("")}</div>
         </div>
         <div class="chart" id="chTrend"></div>
       </div>
@@ -199,71 +296,21 @@ function paint(stats, apps, entries) {
     };
   });
   host.querySelectorAll("[data-trend]").forEach(b => {
-    b.onclick = () => { S.trendField = Number(b.dataset.trend); paint(stats, apps, entries); };
+    b.onclick = () => {
+      S.trendField = b.dataset.trend === "score" ? "score" : Number(b.dataset.trend);
+      paint(stats, apps, entries);
+    };
   });
 
-  // 热力
-  const heat = stats.heatmap || [];
-  const heatFrom = heat[0]?.date || addDays(todayStr(), -180);
-  const maxFill = Math.max(1, ...heat.map(h => h.filled));
-  chart("chHeat", {
-    tooltip: {
-      ...tooltipBase(),
-      formatter: p => `<b>${p.value[0]}</b><br/>记录 ${p.value[1]} 项 · ${heat.find(h => h.date === p.value[0])?.chars || 0} 字`,
-    },
-    visualMap: {
-      min: 0, max: maxFill, show: false,
-      inRange: { color: ["#f0f1ec", "#cfe0d8", "#8ab5a4", "#2f6b58"] },
-    },
-    calendar: {
-      top: 34, left: 34, right: 18, bottom: 8,
-      range: [heatFrom, todayStr()],
-      cellSize: ["auto", 15],
-      splitLine: { show: false },
-      itemStyle: { color: "#f6f6f2", borderWidth: 2, borderColor: "#fff" },
-      dayLabel: { firstDay: 1, nameMap: "一二三四五六日", color: "#8b8a81", fontSize: 10, margin: 6 },
-      monthLabel: { color: "#57564f", fontSize: 10.5 },
-      yearLabel: { show: false },
-    },
-    series: [{
-      type: "heatmap", coordinateSystem: "calendar",
-      data: heat.map(h => [h.date, h.filled]),
-      itemStyle: { borderRadius: 3 },
-      emphasis: { itemStyle: { borderColor: "#1b1b18", borderWidth: 1 } },
-    }],
-  });
+  chart("chHeat", heatOption(stats));
 
-  // 密度
-  const daily = stats.daily || [];
-  chart("chDensity", {
-    grid: { left: 6, right: 12, top: 22, bottom: 4, containLabel: true },
-    tooltip: {
-      ...tooltipBase(), trigger: "axis",
-      formatter: p => {
-        const d = daily[p[0].dataIndex];
-        return `<b>${d.date}</b><br/>字段 ${d.filled} 个 · ${d.chars} 字`;
-      },
-    },
-    xAxis: {
-      type: "category", data: daily.map(d => d.date.slice(5)),
-      axisLine: { lineStyle: { color: "#e7e6e0" } }, axisTick: { show: false },
-      axisLabel: { color: "#8b8a81", fontSize: 10, interval: Math.max(0, Math.floor(daily.length / 6) - 1) },
-    },
-    yAxis: [
-      { type: "value", name: "字段", nameTextStyle: { color: "#8b8a81", fontSize: 10 }, axisLabel: { color: "#8b8a81", fontSize: 10 }, splitLine: { lineStyle: { color: "#f0efeb" } } },
-      { type: "value", name: "字数", nameTextStyle: { color: "#8b8a81", fontSize: 10 }, axisLabel: { color: "#8b8a81", fontSize: 10 }, splitLine: { show: false } },
-    ],
-    series: [
-      { name: "字段", type: "bar", data: daily.map(d => d.filled), barMaxWidth: 14, itemStyle: { color: "#2f6b58", borderRadius: [4, 4, 0, 0] } },
-      { name: "字数", type: "line", yAxisIndex: 1, data: daily.map(d => d.chars), smooth: true, symbol: "none", lineStyle: { color: "#c98a4b", width: 1.6 }, itemStyle: { color: "#c98a4b" } },
-    ],
-  });
+  if ((stats.daily || []).length) chart("chDensity", dailyOption(stats));
+  else document.getElementById("chDensity").innerHTML = `<div class="empty" style="padding-top:70px"><b>本期还没有记录</b>去「记录」页写一句就会有热力。</div>`;
 
-  // 趋势
-  if (trendField) chart("chTrend", trendOptions(entries, trendField));
-  else document.getElementById("chTrend").innerHTML = `<div class="empty" style="padding-top:60px"><b>本期还没有数字字段记录</b>在记录时填一个数字，这里会出现趋势线。</div>`;
+  const trendField = trendKey === "score" ? null : numericFields.find(f => String(f.id) === String(trendKey));
+  if (trendKey === "score" || trendField) chart("chTrend", trendOption(stats.daily || [], entries, trendKey));
+  else document.getElementById("chTrend").innerHTML = `<div class="empty" style="padding-top:60px"><b>没有可画的指标</b>添加一个数字字段后这里会有趋势线。</div>`;
 
-  // 漏斗
   const funnel = apps.funnel || [];
   chart("chFunnel", {
     tooltip: { ...tooltipBase(), formatter: p => `<b>${p.name}</b><br/>${p.value} 份` },
@@ -276,7 +323,6 @@ function paint(stats, apps, entries) {
     }],
   });
 
-  // 平台
   const platforms = (apps.platformCounts || []).slice(0, 8).reverse();
   if (platforms.length) {
     chart("chPlatform", {

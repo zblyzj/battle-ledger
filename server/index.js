@@ -122,7 +122,7 @@ const routes = [
     const today = todayStr();
     const from = query.get("from") || startOfWeek(today);
     const to = query.get("to") || today;
-    return buildStats(db, { from, to, heatDays: intParam(query, "heatDays", 182, 3650) });
+    return buildStats(db, { from, to, heatDays: intParam(query, "heatDays", 364, 3650) });
   }],
 
   ["GET", /^\/api\/fields$/, ({ query }) => listFields(db, { includeArchived: query.get("archived") === "1" })],
@@ -157,7 +157,7 @@ const routes = [
 
   ["GET", /^\/api\/export\.json$/, () => ({
     exportedAt: new Date().toISOString(),
-    version: 2,
+    version: 3,
     settings: getSettings(db),
     fields: listFields(db, { includeArchived: true }),
     entries: listEntries(db, { limit: 100000 }),

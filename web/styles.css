@@ -249,14 +249,14 @@ kbd{font:11px var(--font);padding:2px 5px;border:1px solid var(--line-strong);bo
 .kpi.accent .k,.kpi.accent .s,.kpi.accent .v small{color:rgba(255,255,255,.65)}
 .kpi.accent .s b{color:#fff}
 .chart-grid{display:grid;grid-template-columns:1.35fr .95fr;gap:14px;margin-bottom:14px}
-.chart-card{padding:16px 18px 8px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0}
+.chart-card{padding:16px 18px 8px;background:var(--surface);border:1px solid var(--line);border-radius:var(--radius);box-shadow:var(--shadow);min-width:0;display:flex;flex-direction:column}
 .chart-card.wide{grid-column:1/-1}
 .chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:6px}
 .chart-head h3{font-size:14px;font-weight:600;letter-spacing:-.01em}
 .chart-head p{font-size:11.5px;color:var(--ink-3);margin-top:2px}
-.chart{width:100%;height:270px}
-.chart.tall{height:320px}
-.chart.short{height:220px}
+.chart{width:100%;height:280px}
+.chart.tall{height:206px}
+.chart.short{height:236px}
 .trend-fields{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:60%}
 .trend-fields button{border:1px solid var(--line);background:#fff;color:var(--ink-2);padding:4px 9px;border-radius:999px;font-size:11px;transition:.15s}
 .trend-fields button:hover{border-color:var(--line-strong)}
@@ -450,7 +450,46 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,.8,.3,1)}
   .panel{padding:14px}
   .field-table{font-size:12px}
   .field-table th,.field-table td{padding:8px 6px}
-  .field-table th:nth-child(4),.field-table td:nth-child(4),.field-table th:nth-child(5),.field-table td:nth-child(5){display:none}
+  .field-table th:nth-child(3),.field-table td:nth-child(3),.field-table th:nth-child(4),.field-table td:nth-child(4){display:none}
   .field-table .ops button{width:24px;height:24px}
 }
 
+
+
+/* ---------- 热力值 / 记录页字段 ---------- */
+.heat-legend{display:flex;align-items:center;gap:6px;font-size:11px;color:var(--ink-3);white-space:nowrap}
+.heat-legend .lg{width:12px;height:12px;border-radius:3px;display:inline-block}
+.heat-legend .lg.neg{background:#b8564e}
+.heat-legend .lg.zero{background:#e7e6e0}
+.heat-legend .lg.pos{background:#2f6b58}
+.heat-legend i{font-style:normal}
+
+.chip-field.wide select{width:auto;min-width:88px;text-align:left;padding:0 4px}
+.composer-fields{display:grid;grid-template-columns:repeat(auto-fit,minmax(180px,1fr));gap:12px;margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)}
+.composer-fields .group-head{grid-column:1/-1;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);margin-top:2px}
+.composer-note{display:flex;flex-direction:column;gap:5px;margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)}
+.composer-note>label{font-size:11.5px;color:var(--ink-3)}
+.hint-link{font-size:11.5px;color:var(--ink-3);text-decoration:underline;text-underline-offset:3px}
+.hint-link:hover{color:var(--accent)}
+.w-tag{font-size:10px;padding:1px 5px;border-radius:5px;margin-left:4px;background:var(--surface-2);color:var(--ink-3)}
+.w-tag.pos{background:var(--accent-2);color:var(--accent-3)}
+.w-tag.neg{background:var(--danger-2);color:var(--danger)}
+
+.score-badge{display:inline-flex;align-items:center;gap:3px;padding:3px 9px;border-radius:999px;font-size:11px;font-weight:600;background:var(--surface-2);color:var(--ink-2)}
+.score-badge.pos{background:var(--accent-2);color:var(--accent-3)}
+.score-badge.neg{background:var(--danger-2);color:var(--danger)}
+.day-cell .dot.neg{background:var(--danger)}
+
+.weight{font-weight:600;font-variant-numeric:tabular-nums}
+.weight.pos{color:var(--accent)}
+.weight.neg{color:var(--danger)}
+.mini-btn{font-size:11px;padding:3px 9px;border-radius:999px;border:1px solid var(--line);background:#fff;color:var(--ink-3);transition:.15s}
+.mini-btn:hover{border-color:var(--line-strong);color:var(--ink-2)}
+.mini-btn.on{background:var(--accent-2);border-color:transparent;color:var(--accent-3);font-weight:600}
+.field-table .group-row{padding-top:16px;padding-bottom:6px;font-size:10.5px;letter-spacing:.06em;text-transform:uppercase;color:var(--ink-3);background:var(--bg-soft)}
+.rules{display:grid;gap:9px;font-size:12.5px;color:var(--ink-2);line-height:1.7}
+.rules b{color:var(--ink)}
+.rules code,.panel code{background:var(--surface-2);padding:1px 5px;border-radius:5px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
+.textarea#fdOptions{font-size:12.5px;line-height:1.8}
+
+.goals-wrap{flex:1;min-height:0;overflow:auto;padding-right:4px}

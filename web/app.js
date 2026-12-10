@@ -1,4 +1,4 @@
-import { S, refreshMeta, toast, todayStr, debounce } from "./js/core.js";
+import { S, refreshMeta, toast, todayStr, debounce, disposeCharts } from "./js/core.js";
 import { renderJournal, openEntryDialog } from "./js/journal.js";
 import { renderDashboard } from "./js/dashboard.js";
 import { renderApplications } from "./js/applications.js";
@@ -25,6 +25,7 @@ function setActive(page) {
 
 let routeToken = 0;
 async function route() {
+  disposeCharts();
   const page = pageFromHash();
   const token = ++routeToken;
   setActive(page);

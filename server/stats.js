@@ -2,6 +2,7 @@ import {
   listFields, listEntries, todayStr, startOfWeek, endOfWeek,
   startOfMonth, endOfMonth, addDays, diffDays,
 } from "./db.js";
+import { fieldScore, round1 } from "./score.js";
 
 function valuesOf(entries, field) {
   const nums = [];
@@ -62,7 +63,17 @@ function periodLabel(period) {
   return period === "day" ? "今日" : period === "month" ? "本月" : "本周";
 }
 
-export function buildStats(db, { from, to, heatDays = 182 } = {}) {
+function dayScores(entry, fields) {
+  const scores = {};
+  let total = 0;
+  for (const f of fields) {
+    const s = fieldScore(f, entry.values[f.id]);
+    if (s) { scores[f.id] = s; total += s; }
+  }
+  return { score: round1(total), scores };
+}
+
+export function buildStats(db, { from, to, heatDays = 364 } = {}) {
   const today = todayStr();
   const fields = listFields(db);
   const entries = listEntries(db, { from, to: to || today, limit: 5000 });
@@ -73,7 +84,7 @@ export function buildStats(db, { from, to, heatDays = 182 } = {}) {
     const value = aggValue(f, entries);
     return {
       id: f.id, name: f.name, group: f.group, unit: f.unit, type: f.type,
-      agg: f.agg, filled, value: round(value, 2),
+      agg: f.agg, weight: f.weight, filled, value: round(value, 2),
       sum: round(nums.reduce((a, b) => a + b, 0), 2),
       avg: nums.length ? round(nums.reduce((a, b) => a + b, 0) / nums.length, 2) : null,
       max: nums.length ? round(Math.max(...nums), 2) : null,
@@ -92,7 +103,7 @@ export function buildStats(db, { from, to, heatDays = 182 } = {}) {
         id: f.id, name: f.name, group: f.group, unit: f.unit, period: f.period,
         periodLabel: periodLabel(f.period), from: r.from, to: r.to,
         value: round(value, 2), target: f.target, excellent: f.excellent,
-        direction: f.direction, agg: f.agg, state: g.state, pct: round(g.pct, 0),
+        direction: f.direction, agg: f.agg, weight: f.weight, state: g.state, pct: round(g.pct, 0),
       };
     });
 
@@ -113,29 +124,40 @@ export function buildStats(db, { from, to, heatDays = 182 } = {}) {
   const weekDays = asc.filter(e => e.date >= weekStart && e.date <= today).length;
   const monthDays = asc.filter(e => e.date >= startOfMonth(today) && e.date <= today).length;
 
-  // heatmap (independent of range)
-  const heatFrom = addDays(today, -(heatDays - 1));
-  const heatEntries = db.prepare("SELECT e.date, e.summary, e.note FROM entry e WHERE e.date >= ? ORDER BY e.date").all(heatFrom);
-  const heatValues = db.prepare(`SELECT e.date, COUNT(*) AS n FROM entry e JOIN entry_value v ON v.entry_id=e.id
-    WHERE e.date >= ? AND v.is_null=0 GROUP BY e.date`).all(heatFrom);
-  const filledByDate = {};
-  heatValues.forEach(r => filledByDate[r.date] = r.n);
-  const heatmap = heatEntries.map(e => ({
-    date: e.date,
-    filled: filledByDate[e.date] || 0,
-    chars: (e.summary || "").length + (e.note || "").length,
-  }));
+  // 每日热力值（本期）
+  const daily = asc.map(e => {
+    const { score, scores } = dayScores(e, fields);
+    return {
+      date: e.date,
+      score,
+      scores,
+      filled: Object.keys(e.values).length,
+      chars: (e.summary || "").length + (e.note || "").length,
+    };
+  });
 
-  // daily for chart
-  const daily = asc.map(e => ({
-    date: e.date,
-    filled: Object.keys(e.values).length,
-    chars: (e.summary || "").length + (e.note || "").length,
-  }));
+  // 热力图：固定窗口，保证即使只有一天记录也能铺满日历
+  const heatTo = today;
+  const heatFrom = addDays(today, -(Math.max(7, heatDays) - 1));
+  const heatEntries = listEntries(db, { from: heatFrom, to: heatTo, limit: 5000 });
+  const heatByDate = new Map(heatEntries.map(e => [e.date, e]));
+  const heatmap = [];
+  for (let d = heatFrom; d <= heatTo; d = addDays(d, 1)) {
+    const e = heatByDate.get(d);
+    heatmap.push({ date: d, score: e ? dayScores(e, fields).score : null, filled: e ? Object.keys(e.values).length : 0 });
+  }
+
+  const scoreTotal = round1(daily.reduce((n, d) => n + d.score, 0));
+  const scoreBest = daily.length ? Math.max(...daily.map(d => d.score)) : 0;
+  const scoreWorst = daily.length ? Math.min(...daily.map(d => d.score)) : 0;
+  const scoreAvg = daily.length ? round1(scoreTotal / daily.length) : 0;
 
   return {
     range: { from, to },
     today,
+    heatFrom,
+    heatTo,
+    heatDays,
     summary: {
       entryCount: entries.length,
       recordedDays: dateSet.size,
@@ -145,6 +167,10 @@ export function buildStats(db, { from, to, heatDays = 182 } = {}) {
       monthDays,
       chars,
       fieldCount: fields.length,
+      scoreTotal,
+      scoreAvg,
+      scoreBest,
+      scoreWorst,
     },
     fields: fieldStats,
     goals,

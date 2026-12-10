@@ -1,6 +1,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { DatabaseSync } from "node:sqlite";
+import { entryScore } from "./score.js";
 
 const ROOT = path.resolve(import.meta.dirname, "..");
 export const DB_PATH = process.env.LEDGER_DB || path.join(ROOT, "data", "ledger.db");
@@ -33,19 +34,31 @@ const DIRECTIONS = new Set(["up", "down", "none"]);
 const PERIODS = new Set(["day", "week", "month", "none"]);
 
 const SEED_FIELDS = [
-  { name: "现金收入", group: "收入", type: "number", unit: "元", agg: "sum", direction: "up", target: 2000, excellent: 3000, quick: 1 },
-  { name: "闪送时长", group: "收入", type: "number", unit: "小时", agg: "sum", direction: "down", target: 12, excellent: 8, quick: 0 },
-  { name: "AI 学习", group: "创作", type: "number", unit: "分钟", agg: "sum", direction: "up", target: 315, excellent: 400, quick: 1 },
-  { name: "内容产出", group: "创作", type: "number", unit: "条", agg: "sum", direction: "up", target: 7, excellent: 10, quick: 1 },
-  { name: "自媒体发布", group: "创作", type: "number", unit: "条", agg: "sum", direction: "up", target: 3, excellent: 5, quick: 0 },
-  { name: "运动", group: "身体", type: "number", unit: "分钟", agg: "sum", direction: "up", target: 315, excellent: 400, quick: 1 },
-  { name: "睡眠", group: "身体", type: "number", unit: "小时", agg: "avg", direction: "up", target: 7, excellent: 7.5, quick: 1 },
-  { name: "体重", group: "身体", type: "number", unit: "kg", agg: "avg", direction: "none", target: null, excellent: null, quick: 0 },
-  { name: "今日状态", group: "状态", type: "select", unit: "", options: ["精力充沛", "正常", "有点累", "低落"], agg: "count", direction: "none", target: null, excellent: null, quick: 1, period: "day" },
-  { name: "产出物", group: "状态", type: "text", unit: "", agg: "count", direction: "none", target: 7, excellent: 7, quick: 0 },
+  { name: "现金收入", group: "收入", type: "number", unit: "元", agg: "sum", direction: "up", target: 2000, excellent: 3000, quick: 1, weight: 10 },
+  { name: "闪送时长", group: "收入", type: "number", unit: "小时", agg: "sum", direction: "down", target: 12, excellent: 8, quick: 0, weight: 0 },
+  { name: "AI 学习", group: "创作", type: "number", unit: "分钟", agg: "sum", direction: "up", target: 315, excellent: 400, quick: 1, weight: 8 },
+  { name: "内容产出", group: "创作", type: "number", unit: "条", agg: "sum", direction: "up", target: 7, excellent: 10, quick: 1, weight: 6 },
+  { name: "自媒体发布", group: "创作", type: "number", unit: "条", agg: "sum", direction: "up", target: 3, excellent: 5, quick: 0, weight: 5 },
+  { name: "Token 消耗", group: "创作", type: "number", unit: "元", agg: "sum", direction: "down", period: "day", target: 5, excellent: null, quick: 0, weight: -2 },
+  { name: "运动", group: "身体", type: "number", unit: "分钟", agg: "sum", direction: "up", target: 315, excellent: 400, quick: 1, weight: 6 },
+  { name: "睡眠", group: "身体", type: "number", unit: "小时", agg: "avg", direction: "up", target: 7, excellent: 7.5, quick: 1, weight: 6 },
+  { name: "体重", group: "身体", type: "number", unit: "kg", agg: "avg", direction: "none", target: null, excellent: null, quick: 0, weight: 0 },
+  { name: "今日状态", group: "状态", type: "select", unit: "", options: [
+      { label: "精力充沛", score: 6 }, { label: "正常", score: 3 },
+      { label: "有点累", score: -1 }, { label: "低落", score: -5 },
+    ], agg: "count", direction: "none", target: null, excellent: null, quick: 1, period: "day", weight: 0 },
+  { name: "产出物", group: "状态", type: "text", unit: "", agg: "count", direction: "none", target: 7, excellent: 7, quick: 0, weight: 4 },
 ];
 
-const SCHEMA_VERSION = 2;
+const DEFAULT_OPTION_SCORES = {
+  "今日状态": { "精力充沛": 6, "正常": 3, "有点累": -1, "低落": -5 },
+};
+const DEFAULT_WEIGHTS = {
+  "现金收入": 10, "闪送时长": 0, "AI 学习": 8, "内容产出": 6, "自媒体发布": 5,
+  "Token 消耗": -2, "运动": 6, "睡眠": 6, "体重": 0, "今日状态": 0, "产出物": 4,
+};
+
+const SCHEMA_VERSION = 5;
 
 /**
  * 旧版台账的 field 表字段完全不同。直接复用会启动失败，
@@ -95,13 +108,14 @@ export function openDb(dbPath = DB_PATH) {
   if (archived) console.warn(`[ledger] 检测到旧版数据库，已归档到 ${archived}`);
   const db = new DatabaseSync(dbPath);
   db.exec("PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON; PRAGMA busy_timeout=3000;");
-  migrate(db);
+  const fromVersion = Number(db.prepare("PRAGMA user_version").get().user_version) || 0;
+  migrate(db, fromVersion);
   seed(db);
   db.exec(`PRAGMA user_version=${SCHEMA_VERSION};`);
   return db;
 }
 
-function migrate(db) {
+function migrate(db, fromVersion = 0) {
   db.exec(`
   CREATE TABLE IF NOT EXISTS field (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -116,6 +130,8 @@ function migrate(db) {
     target REAL,
     excellent REAL,
     show_quick INTEGER NOT NULL DEFAULT 1,
+    weight REAL DEFAULT 0,
+    show_in_journal INTEGER NOT NULL DEFAULT 1,
     active INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT
@@ -154,19 +170,68 @@ function migrate(db) {
   CREATE INDEX IF NOT EXISTS idx_entry_date ON entry(date);
   CREATE INDEX IF NOT EXISTS idx_applied_at ON application(applied_at);
   `);
+  const cols = new Set(db.prepare("PRAGMA table_info(field)").all().map(c => c.name));
+  if (!cols.has("weight")) db.exec("ALTER TABLE field ADD COLUMN weight REAL");
+  if (!cols.has("show_in_journal")) db.exec("ALTER TABLE field ADD COLUMN show_in_journal INTEGER NOT NULL DEFAULT 1");
+  if (fromVersion > 0 && fromVersion < 5) backfillScoreFields(db);
+  if (fromVersion > 0 && fromVersion < 4) ensureTokenField(db);
+}
+
+function parseOptionJson(json) {
+  let raw = [];
+  try { raw = JSON.parse(json || "[]"); } catch {}
+  if (!Array.isArray(raw)) return [];
+  const out = [];
+  const seen = new Set();
+  for (const o of raw) {
+    const label = String(o && typeof o === "object" ? (o.label ?? o.name ?? "") : o ?? "").trim();
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    out.push({ label, score: o && typeof o === "object" ? Number(o.score) || 0 : 0 });
+  }
+  return out;
+}
+
+function backfillScoreFields(db) {
+  const rows = db.prepare("SELECT id, name, options_json, direction, weight FROM field").all();
+  const updW = db.prepare("UPDATE field SET weight=? WHERE id=?");
+  const updO = db.prepare("UPDATE field SET options_json=? WHERE id=?");
+  for (const r of rows) {
+    const known = Object.prototype.hasOwnProperty.call(DEFAULT_WEIGHTS, r.name);
+    if (known) {
+      updW.run(DEFAULT_WEIGHTS[r.name], r.id);
+    } else if (r.weight === null || r.weight === undefined) {
+      updW.run(r.direction === "none" ? 0 : 5, r.id);
+    }
+    const scoreMap = DEFAULT_OPTION_SCORES[r.name];
+    if (scoreMap) {
+      const opts = parseOptionJson(r.options_json).map(o => ({ label: o.label, score: Object.prototype.hasOwnProperty.call(scoreMap, o.label) ? scoreMap[o.label] : o.score }));
+      updO.run(JSON.stringify(opts), r.id);
+    }
+  }
+}
+
+function ensureTokenField(db) {
+  if (db.prepare("SELECT id FROM field WHERE name=?").get("Token 消耗")) return;
+  const maxSort = db.prepare("SELECT COALESCE(MAX(sort_order),0) AS m FROM field").get().m;
+  db.prepare(`INSERT INTO field
+    (name, group_name, data_type, unit, options_json, agg, direction, period, target, excellent, show_quick, weight, show_in_journal, sort_order, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    "Token 消耗", "创作", "number", "元", "[]", "sum", "down", "day", 5, null, 0, -2, 1, maxSort + 10, new Date().toISOString()
+  );
 }
 
 function seed(db) {
   const count = db.prepare("SELECT COUNT(*) AS c FROM field").get().c;
   if (count === 0) {
     const ins = db.prepare(`INSERT INTO field
-      (name, group_name, data_type, unit, options_json, agg, direction, period, target, excellent, show_quick, sort_order, created_at)
-      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`);
+      (name, group_name, data_type, unit, options_json, agg, direction, period, target, excellent, show_quick, weight, show_in_journal, sort_order, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`);
     const now = new Date().toISOString();
     SEED_FIELDS.forEach((f, i) => ins.run(
       f.name, f.group, f.type, f.unit || "", JSON.stringify(f.options || []),
       f.agg, f.direction, f.period || "week",
-      f.target ?? null, f.excellent ?? null, f.quick ?? 1, i, now
+      f.target ?? null, f.excellent ?? null, f.quick ?? 1, f.weight ?? 0, 1, i, now
     ));
   }
   const settings = {
@@ -188,13 +253,16 @@ export function setSetting(db, key, value) {
 }
 
 export function mapField(f) {
-  let options = [];
-  try { options = JSON.parse(f.options_json || "[]"); } catch {}
+  const detail = parseOptionJson(f.options_json);
   return {
     id: f.id, name: f.name, group: f.group_name, type: f.data_type,
-    unit: f.unit || "", options, agg: f.agg, direction: f.direction,
+    unit: f.unit || "", options: detail.map(o => o.label),
+    optionsDetail: detail, optionScores: Object.fromEntries(detail.map(o => [o.label, o.score])),
+    agg: f.agg, direction: f.direction,
     period: f.period, target: f.target, excellent: f.excellent,
-    quick: !!f.show_quick, active: !!f.active, sort: f.sort_order,
+    weight: f.weight === null || f.weight === undefined ? 0 : Number(f.weight),
+    quick: !!f.show_quick, journal: f.show_in_journal === undefined || f.show_in_journal === null ? true : !!f.show_in_journal,
+    active: !!f.active, sort: f.sort_order,
   };
 }
 
@@ -215,7 +283,27 @@ export function getField(db, id) {
 
 function cleanOptions(options) {
   if (!Array.isArray(options)) return [];
-  return [...new Set(options.map(o => String(o).trim()).filter(Boolean))].slice(0, 60);
+  const out = [];
+  const seen = new Set();
+  for (const o of options) {
+    let label = "";
+    let score = 0;
+    if (o && typeof o === "object") {
+      label = String(o.label ?? o.name ?? "").trim();
+      score = Number(o.score);
+      if (!Number.isFinite(score)) score = 0;
+    } else {
+      const raw = String(o).trim();
+      const m = /^(.*?)[\s:：,，=]+(-?\d+(?:\.\d+)?)$/.exec(raw);
+      if (m && m[1].trim()) { label = m[1].trim(); score = Number(m[2]); }
+      else label = raw;
+    }
+    if (!label || seen.has(label)) continue;
+    seen.add(label);
+    out.push({ label, score: Math.max(-100, Math.min(100, score)) });
+    if (out.length >= 60) break;
+  }
+  return out;
 }
 
 export function createField(db, input) {
@@ -226,20 +314,24 @@ export function createField(db, input) {
   const options = cleanOptions(input.options);
   if (type === "select" && options.length === 0) throw new HttpError(400, "下拉字段至少需要一个选项");
   const maxSort = db.prepare("SELECT COALESCE(MAX(sort_order),0) AS m FROM field").get().m;
+  const direction = DIRECTIONS.has(input.direction) ? input.direction : "up";
+  const weight = clampWeight(input.weight, direction === "none" ? 0 : 5);
   const r = db.prepare(`INSERT INTO field
-    (name, group_name, data_type, unit, options_json, agg, direction, period, target, excellent, show_quick, sort_order, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    (name, group_name, data_type, unit, options_json, agg, direction, period, target, excellent, show_quick, weight, show_in_journal, sort_order, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     name,
     String(input.group || "记录").trim() || "记录",
     type,
     String(input.unit || "").trim(),
     JSON.stringify(options),
     AGGS.has(input.agg) ? input.agg : (type === "number" ? "sum" : "count"),
-    DIRECTIONS.has(input.direction) ? input.direction : "up",
+    direction,
     PERIODS.has(input.period) ? input.period : "week",
     input.target === null || input.target === undefined || input.target === "" ? null : Number(input.target),
     input.excellent === null || input.excellent === undefined || input.excellent === "" ? null : Number(input.excellent),
     input.quick === false || input.quick === 0 ? 0 : 1,
+    weight,
+    input.journal === false || input.journal === 0 ? 0 : 1,
     maxSort + 10,
     new Date().toISOString()
   );
@@ -262,7 +354,7 @@ export function updateField(db, id, patch) {
   const excellent = patch.excellent !== undefined ? num(patch.excellent) : cur.excellent;
   if (target !== null && !Number.isFinite(target)) throw new HttpError(400, "阈值必须是数字");
   if (excellent !== null && !Number.isFinite(excellent)) throw new HttpError(400, "优秀值必须是数字");
-  db.prepare(`UPDATE field SET name=?, group_name=?, data_type=?, unit=?, options_json=?, agg=?, direction=?, period=?, target=?, excellent=?, show_quick=?, active=? WHERE id=?`).run(
+  db.prepare(`UPDATE field SET name=?, group_name=?, data_type=?, unit=?, options_json=?, agg=?, direction=?, period=?, target=?, excellent=?, show_quick=?, weight=?, show_in_journal=?, active=? WHERE id=?`).run(
     name,
     patch.group !== undefined ? (String(patch.group).trim() || "记录") : cur.group,
     type,
@@ -273,10 +365,19 @@ export function updateField(db, id, patch) {
     patch.period && PERIODS.has(patch.period) ? patch.period : cur.period,
     target, excellent,
     patch.quick !== undefined ? (patch.quick ? 1 : 0) : (cur.quick ? 1 : 0),
+    patch.weight !== undefined ? clampWeight(patch.weight, cur.weight) : cur.weight,
+    patch.journal !== undefined ? (patch.journal ? 1 : 0) : (cur.journal ? 1 : 0),
     patch.active !== undefined ? (patch.active ? 1 : 0) : (cur.active ? 1 : 0),
     cur.id
   );
   return getField(db, cur.id);
+}
+
+function clampWeight(value, fallback = 0) {
+  if (value === null || value === undefined || value === "") return fallback;
+  const n = Number(value);
+  if (!Number.isFinite(n)) return fallback;
+  return Math.max(-100, Math.min(100, n));
 }
 
 export function archiveField(db, id, purge = false) {
@@ -335,7 +436,9 @@ export function normalizeValue(field, raw) {
 export function getEntry(db, id) {
   const e = db.prepare("SELECT * FROM entry WHERE id=?").get(Number(id));
   if (!e) return null;
-  return shapeEntry(db, e);
+  const entry = shapeEntry(db, e);
+  entry.score = entryScore(entry, listFields(db));
+  return entry;
 }
 
 export function getEntryByDate(db, date) {
@@ -369,6 +472,8 @@ export function listEntries(db, { from, to, q, limit = 500 } = {}) {
       return hay.includes(term);
     });
   }
+  const scoreFields = listFields(db);
+  out.forEach(e => { e.score = entryScore(e, scoreFields); });
   return out;
 }
 
