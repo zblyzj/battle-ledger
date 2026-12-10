@@ -169,13 +169,14 @@ main{width:100%;max-width:1160px;margin:0 auto;padding:clamp(20px,3.2vw,36px) cl
 }
 .composer textarea.main::placeholder{color:var(--ink-4)}
 .composer .quick{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
-.chip-fields{display:flex;flex-wrap:wrap;gap:8px}
+.chip-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(158px,1fr));gap:8px}
+.chip-sep{grid-column:1/-1;border-top:1px dashed var(--line);margin:3px 0}
 .chip-field{
-  display:flex;align-items:center;gap:6px;padding:5px 6px 5px 11px;border:1px solid var(--line);
-  border-radius:999px;background:var(--bg-soft);transition:.15s ease;
+  display:flex;align-items:center;justify-content:space-between;gap:6px;padding:5px 6px 5px 11px;border:1px solid var(--line);
+  border-radius:999px;background:var(--bg-soft);transition:.15s ease;min-width:0;
 }
 .chip-field:focus-within{border-color:var(--accent);background:#fff;box-shadow:0 0 0 3px rgba(47,107,88,.09)}
-.chip-field label{font-size:12px;color:var(--ink-2);white-space:nowrap}
+.chip-field label{font-size:12px;color:var(--ink-2);white-space:nowrap;min-width:0;overflow:hidden;text-overflow:ellipsis}
 .chip-field input,.chip-field select{
   width:56px;height:26px;border:0;background:transparent;outline:none;padding:0 2px;
   font-size:13px;font-weight:600;text-align:center;border-radius:6px;
@@ -465,8 +466,7 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,.8,.3,1)}
 .heat-legend i{font-style:normal}
 
 .chip-field.wide select{width:auto;min-width:88px;text-align:left;padding:0 4px}
-.composer-extra{margin-top:12px;padding-top:12px;border-top:1px dashed var(--line)}
-.chip-field.text input{width:150px;text-align:left}
+.chip-field.text input{flex:1 1 0;width:0;min-width:0;text-align:left}
 .composer-note{display:flex;flex-direction:column;gap:5px;margin-top:14px;padding-top:14px;border-top:1px dashed var(--line)}
 .composer-note>label{font-size:11.5px;color:var(--ink-3)}
 .hint-link{font-size:11.5px;color:var(--ink-3);text-decoration:underline;text-underline-offset:3px}

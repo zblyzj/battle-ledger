@@ -131,8 +131,10 @@ function composerHTML() {
       </div>
     </div>
     <textarea class="main" id="composerSummary" rows="2" placeholder="今天做了什么？一两句话就行——投了几份简历、做了什么、学到什么…">${esc(e ? e.summary || "" : "")}</textarea>
-    ${quick.length ? `<div class="quick"><div class="chip-fields">${quick.map(f => chipField(f, vals[f.id])).join("")}</div></div>` : ""}
-    ${rest.length ? `<div class="composer-extra"><div class="chip-fields">${rest.map(f => chipField(f, vals[f.id])).join("")}</div></div>` : ""}
+    ${journal.length ? `<div class="quick"><div class="chip-grid">
+      ${quick.map(f => chipField(f, vals[f.id])).join("")}
+      ${rest.length ? `<div class="chip-sep"></div>` + rest.map(f => chipField(f, vals[f.id])).join("") : ""}
+    </div></div>` : ""}
     <div class="composer-note">
       <label>补充 / 复盘（可选）</label>
       <textarea class="textarea" id="composerNote" rows="2" placeholder="更细的记录、想法、卡点…">${esc(e ? e.note || "" : "")}</textarea>
