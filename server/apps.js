@@ -37,6 +37,17 @@ export function normalizeStatus(input) {
   return "已投递";
 }
 
+export function cleanNote(raw) {
+  let s = String(raw ?? "").trim();
+  if (!s) return "";
+  s = s.replace(/^(?:原|更新|补充)?\s*截图\s*\d+(?:\s*[-–—~～至到]\s*\d+)?\s*[；;，,、:：]?\s*/g, "");
+  s = s.replace(/(?:[；;，,、]\s*)?(?:岗位名|公司名|职位名|标题)?\s*截图截断/g, "");
+  s = s.replace(/(?:[；;，,、]\s*)?(?:原)?(?:岗位名|公司名|职位名|标题)(?:原文)?\s*(?:为|含|是)?\s*[“"「][^”"」]*[”"」]?/g, "");
+  s = s.replace(/^[；;，,、\s]+/, "").replace(/[；;，,、\s]+$/, "");
+  s = s.replace(/[；;]\s*[；;]+/g, "；").replace(/[，,]\s*[，,]+/g, "，");
+  return s.trim();
+}
+
 function fingerprint(company, position, date) {
   const norm = s => String(s || "").toLowerCase().replace(/\s+/g, "").replace(/[（）()【】\[\]]/g, "");
   return `${norm(company)}|${norm(position)}|${date}`;
@@ -81,7 +92,7 @@ export function createApplication(db, input, { dedupe = true } = {}) {
   const platform = String(input.platform || input["平台"] || "").trim();
   const result = String(input.result || input["结果"] || "").trim();
   const link = String(input.link || input["链接"] || "").trim();
-  const note = String(input.note || input["备注"] || "").trim();
+  const note = cleanNote(input.note || input["备注"] || "");
   const fp = fingerprint(company, position, appliedAt);
   if (dedupe) {
     const dup = db.prepare("SELECT id FROM application WHERE fingerprint=?").get(fp);
@@ -115,7 +126,7 @@ export function updateApplication(db, id, patch) {
     patch.status !== undefined ? normalizeStatus(patch.status) : cur.status,
     patch.result !== undefined ? String(patch.result).trim() : cur.result,
     patch.link !== undefined ? String(patch.link).trim() : cur.link,
-    patch.note !== undefined ? String(patch.note).trim() : cur.note,
+    patch.note !== undefined ? cleanNote(patch.note) : cur.note,
     fp, new Date().toISOString(), cur.id
   );
   return getApplication(db, cur.id);
@@ -142,7 +153,7 @@ function normalizeRecord(input) {
     platform: String(src.platform ?? src["平台"] ?? "").trim(),
     result: String(src.result ?? src["结果"] ?? "").trim(),
     link: String(src.link ?? src["链接"] ?? "").trim(),
-    note: String(src.note ?? src["备注"] ?? "").trim(),
+    note: cleanNote(src.note ?? src["备注"] ?? ""),
     has: {
       status: hasKey(src, ["status", "状态"]),
       platform: hasKey(src, ["platform", "平台"]),

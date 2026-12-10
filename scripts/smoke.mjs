@@ -264,6 +264,13 @@ try {
   const remain = (await api("GET", "/api/applications")).data;
   ok("批量删除后列表不含临时记录", !remain.some(a => a.company.startsWith("批量删除")));
 
+  // ---- 备注清理 ----
+  const noteRec = await api("POST", "/api/applications", { company: "备注清理测试", position: "测试", appliedAt: "2026-12-06", note: "原截图3；15-25K；合肥 蜀山区；岗位名截图截断" });
+  eq("备注去掉截图编号", noteRec.data.record.note, "15-25K；合肥 蜀山区");
+  const noteUpd = await api("PUT", `/api/applications/${noteRec.data.record.id}`, { note: "更新截图2；HR 已读/证书已送达" });
+  eq("编辑备注同样清理", noteUpd.data.note, "HR 已读/证书已送达");
+  await api("DELETE", `/api/applications/${noteRec.data.record.id}`);
+
   // ---- purge ----
   const purge = await api("DELETE", `/api/fields/${fid}?mode=purge`);
   eq("彻底删除字段", purge.status, 200);
