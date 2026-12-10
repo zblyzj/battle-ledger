@@ -1,0 +1,19 @@
+# local data & logs
+data/
+logs/
+*.db
+*.db-shm
+*.db-wal
+*.sqlite
+*.sqlite3
+
+# local launch artifacts
+*.lnk
+.preview/
+
+# dependencies & OS clutter
+node_modules/
+.DS_Store
+Thumbs.db
+desktop.ini
+*.log

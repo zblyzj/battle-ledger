@@ -1,0 +1,32 @@
+[
+  {
+    "company": "示例科技（杭州）有限公司",
+    "position": "AI 产品经理",
+    "platform": "BOSS直聘",
+    "appliedAt": "2026-12-09",
+    "status": "沟通中",
+    "result": "HR 已回复，等待约面",
+    "link": "",
+    "note": "示例数据；截图 1"
+  },
+  {
+    "company": "示例文化传媒",
+    "position": "内容运营",
+    "platform": "猎聘",
+    "appliedAt": "2026-12-08",
+    "status": "已查看",
+    "result": "HR 已查看",
+    "link": "",
+    "note": "示例数据；截图 2"
+  },
+  {
+    "company": "示例网络科技",
+    "position": "数据分析师",
+    "platform": "公司官网",
+    "appliedAt": "2026-12-07",
+    "status": "面试",
+    "result": "约面 12 月 12 日 14:00",
+    "link": "",
+    "note": "示例数据；线上面试"
+  }
+]

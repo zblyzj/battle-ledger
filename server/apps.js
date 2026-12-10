@@ -1,0 +1,209 @@
+import { HttpError, todayStr, startOfWeek, endOfWeek, startOfMonth, endOfMonth, addDays, parseDate } from "./db.js";
+
+export const APP_STATUSES = ["已投递", "已查看", "沟通中", "面试", "Offer", "已拒绝", "无回应"];
+const RESPONDED = new Set(["已查看", "沟通中", "面试", "Offer", "已拒绝"]);
+const INTERVIEW = new Set(["面试", "Offer"]);
+
+export function normalizeDate(input, fallback = todayStr()) {
+  const s = String(input || "").trim();
+  if (!s) return fallback;
+  const iso = /^(\d{4})[-/.](\d{1,2})[-/.](\d{1,2})/.exec(s);
+  if (iso) return `${iso[1]}-${iso[2].padStart(2, "0")}-${iso[3].padStart(2, "0")}`;
+  const md = /^(\d{1,2})[-/月](\d{1,2})日?$/.exec(s);
+  if (md) {
+    const y = todayStr().slice(0, 4);
+    return `${y}-${md[1].padStart(2, "0")}-${md[2].padStart(2, "0")}`;
+  }
+  if (/^\d{10,13}$/.test(s)) {
+    const d = new Date(Number(s) * (s.length === 10 ? 1000 : 1));
+    return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(d);
+  }
+  const d = new Date(s);
+  if (!Number.isNaN(d.getTime())) return new Intl.DateTimeFormat("en-CA", { timeZone: "Asia/Shanghai" }).format(d);
+  return fallback;
+}
+
+export function normalizeStatus(input) {
+  const s = String(input || "").trim();
+  if (!s) return "已投递";
+  if (APP_STATUSES.includes(s)) return s;
+  if (/offer|录用|入职/i.test(s)) return "Offer";
+  if (/面试|邀面|初面|复面|终面/i.test(s)) return "面试";
+  if (/沟通|回复|已聊|聊天/i.test(s)) return "沟通中";
+  if (/查看|已读|感兴趣/i.test(s)) return "已查看";
+  if (/拒|不合适|未通过|淘汰|关闭/i.test(s)) return "已拒绝";
+  if (/无回应|未回复|已结束|沉底/i.test(s)) return "无回应";
+  if (/投递|已投|申请/i.test(s)) return "已投递";
+  return "已投递";
+}
+
+function fingerprint(company, position, date) {
+  const norm = s => String(s || "").toLowerCase().replace(/\s+/g, "").replace(/[（）()【】\[\]]/g, "");
+  return `${norm(company)}|${norm(position)}|${date}`;
+}
+
+function shape(r) {
+  return {
+    id: r.id, company: r.company, position: r.position || "", platform: r.platform || "",
+    appliedAt: r.applied_at, status: r.status, result: r.result || "",
+    link: r.link || "", note: r.note || "", createdAt: r.created_at, updatedAt: r.updated_at,
+  };
+}
+
+export function listApplications(db, { from, to, status, platform, q, limit = 2000 } = {}) {
+  const where = [];
+  const args = [];
+  if (from) { where.push("applied_at >= ?"); args.push(from); }
+  if (to) { where.push("applied_at <= ?"); args.push(to); }
+  if (status && status !== "all") { where.push("status = ?"); args.push(status); }
+  if (platform && platform !== "all") { where.push("platform = ?"); args.push(platform); }
+  if (q) {
+    where.push("(company LIKE ? OR position LIKE ? OR result LIKE ? OR note LIKE ? OR platform LIKE ?)");
+    const t = `%${q}%`;
+    args.push(t, t, t, t, t);
+  }
+  const rows = db.prepare(`SELECT * FROM application ${where.length ? "WHERE " + where.join(" AND ") : ""}
+    ORDER BY applied_at DESC, id DESC LIMIT ?`).all(...args, Number(limit));
+  return rows.map(shape);
+}
+
+export function getApplication(db, id) {
+  const r = db.prepare("SELECT * FROM application WHERE id=?").get(Number(id));
+  return r ? shape(r) : null;
+}
+
+export function createApplication(db, input, { dedupe = true } = {}) {
+  const company = String(input.company || input["公司"] || "").trim();
+  if (!company) throw new HttpError(400, "公司名称不能为空");
+  const position = String(input.position || input["职位"] || input["岗位"] || "").trim();
+  const appliedAt = normalizeDate(input.appliedAt || input.applied_at || input["投递时间"] || input["日期"]);
+  const status = normalizeStatus(input.status || input["状态"]);
+  const platform = String(input.platform || input["平台"] || "").trim();
+  const result = String(input.result || input["结果"] || "").trim();
+  const link = String(input.link || input["链接"] || "").trim();
+  const note = String(input.note || input["备注"] || "").trim();
+  const fp = fingerprint(company, position, appliedAt);
+  if (dedupe) {
+    const dup = db.prepare("SELECT id FROM application WHERE fingerprint=?").get(fp);
+    if (dup) return { duplicate: true, id: dup.id };
+  }
+  const now = new Date().toISOString();
+  try {
+    const r = db.prepare(`INSERT INTO application (company, position, platform, applied_at, status, result, link, note, fingerprint, created_at, updated_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?)`).run(company, position, platform, appliedAt, status, result, link, note, fp, now, now);
+    return { created: true, record: getApplication(db, Number(r.lastInsertRowid)) };
+  } catch (e) {
+    if (String(e.message).includes("UNIQUE")) return { duplicate: true };
+    throw e;
+  }
+}
+
+export function updateApplication(db, id, patch) {
+  const cur = db.prepare("SELECT * FROM application WHERE id=?").get(Number(id));
+  if (!cur) throw new HttpError(404, "投递记录不存在");
+  const company = patch.company !== undefined ? String(patch.company).trim() : cur.company;
+  if (!company) throw new HttpError(400, "公司名称不能为空");
+  const position = patch.position !== undefined ? String(patch.position).trim() : cur.position;
+  const appliedAt = patch.appliedAt !== undefined ? normalizeDate(patch.appliedAt) : cur.applied_at;
+  const fp = fingerprint(company, position, appliedAt);
+  const dup = db.prepare("SELECT id FROM application WHERE fingerprint=? AND id<>?").get(fp, cur.id);
+  if (dup) throw new HttpError(409, "已有相同的投递记录（公司 + 职位 + 日期）");
+  db.prepare(`UPDATE application SET company=?, position=?, platform=?, applied_at=?, status=?, result=?, link=?, note=?, fingerprint=?, updated_at=? WHERE id=?`).run(
+    company, position,
+    patch.platform !== undefined ? String(patch.platform).trim() : cur.platform,
+    appliedAt,
+    patch.status !== undefined ? normalizeStatus(patch.status) : cur.status,
+    patch.result !== undefined ? String(patch.result).trim() : cur.result,
+    patch.link !== undefined ? String(patch.link).trim() : cur.link,
+    patch.note !== undefined ? String(patch.note).trim() : cur.note,
+    fp, new Date().toISOString(), cur.id
+  );
+  return getApplication(db, cur.id);
+}
+
+export function deleteApplication(db, id) {
+  const r = db.prepare("DELETE FROM application WHERE id=?").run(Number(id));
+  return { deleted: r.changes > 0 };
+}
+
+export function importApplications(db, records) {
+  const list = Array.isArray(records) ? records : [];
+  const result = { inserted: 0, skipped: 0, errors: [] };
+  db.exec("BEGIN");
+  try {
+    for (let i = 0; i < list.length; i++) {
+      const rec = list[i];
+      try {
+        const r = createApplication(db, rec || {}, { dedupe: true });
+        if (r.created) result.inserted++;
+        else result.skipped++;
+      } catch (e) {
+        result.errors.push({ index: i, company: rec && (rec.company || rec["公司"]) || "", message: e.message });
+        result.skipped++;
+      }
+    }
+    db.exec("COMMIT");
+  } catch (e) {
+    db.exec("ROLLBACK");
+    throw e;
+  }
+  return result;
+}
+
+export function applicationStats(db, { from, to } = {}) {
+  const where = [];
+  const args = [];
+  if (from) { where.push("applied_at >= ?"); args.push(from); }
+  if (to) { where.push("applied_at <= ?"); args.push(to); }
+  const rows = db.prepare(`SELECT * FROM application ${where.length ? "WHERE " + where.join(" AND ") : ""} ORDER BY applied_at`).all(...args);
+  const today = todayStr();
+  const weekStart = startOfWeek(today), weekEnd = endOfWeek(today);
+  const monthStart = startOfMonth(today), monthEnd = endOfMonth(today);
+
+  const statusCounts = {};
+  APP_STATUSES.forEach(s => statusCounts[s] = 0);
+  const platformCounts = {};
+  rows.forEach(r => {
+    statusCounts[r.status] = (statusCounts[r.status] || 0) + 1;
+    platformCounts[r.platform || "未填写"] = (platformCounts[r.platform || "未填写"] || 0) + 1;
+  });
+
+  const responded = rows.filter(r => RESPONDED.has(r.status)).length;
+  const interviews = rows.filter(r => INTERVIEW.has(r.status)).length;
+  const offers = rows.filter(r => r.status === "Offer").length;
+
+  const funnel = [
+    { name: "投递", value: rows.length },
+    { name: "有回应", value: Math.max(responded, interviews, offers) },
+    { name: "面试", value: Math.max(interviews, offers) },
+    { name: "Offer", value: offers },
+  ];
+
+  const weeks = [];
+  for (let i = 7; i >= 0; i--) {
+    const ws = addDays(weekStart, -7 * i);
+    const we = addDays(weekEnd, -7 * i);
+    const n = rows.filter(r => r.applied_at >= ws && r.applied_at <= we).length;
+    weeks.push({ label: ws.slice(5), from: ws, to: we, count: n });
+  }
+
+  return {
+    total: rows.length,
+    thisWeek: rows.filter(r => r.applied_at >= weekStart && r.applied_at <= weekEnd).length,
+    thisMonth: rows.filter(r => r.applied_at >= monthStart && r.applied_at <= monthEnd).length,
+    responded, interviews, offers,
+    responseRate: rows.length ? Math.round(responded / rows.length * 1000) / 10 : 0,
+    interviewRate: rows.length ? Math.round(interviews / rows.length * 1000) / 10 : 0,
+    statusCounts,
+    platformCounts: Object.entries(platformCounts).map(([name, value]) => ({ name, value })).sort((a, b) => b.value - a.value),
+    funnel,
+    weeks,
+  };
+}
+
+export function applicationsCsv(db, { from, to } = {}) {
+  const rows = listApplications(db, { from, to, limit: 100000 });
+  const head = ["公司", "职位", "平台", "投递时间", "状态", "结果", "链接", "备注"];
+  const esc = v => `"${String(v ?? "").replace(/"/g, '""')}"`;
+  return [head.map(esc).join(","), ...rows.map(r => [r.company, r.position, r.platform, r.appliedAt, r.status, r.result, r.link, r.note].map(esc).join(","))].join("\r\n");
+}
