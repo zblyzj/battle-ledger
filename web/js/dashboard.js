@@ -1,6 +1,6 @@
 import {
   S, api, esc, fmtNum, fmtSigned, ICONS,
-  todayStr, addDays, startOfWeek, startOfMonth, monthDayCN,
+  todayStr, addDays, startOfWeek, startOfMonth, endOfMonth, parseDate, monthDayCN, weekdayShort,
 } from "./core.js";
 
 const RANGES = [
@@ -101,12 +101,92 @@ function goalsHTML(stats) {
     </div><div class="goals">${rows}</div>`;
 }
 
-function heatOption(stats) {
-  const heatFrom = stats.heatFrom || addDays(todayStr(), -365);
-  const heatTo = stats.heatTo || todayStr();
-  const heat = (stats.heatmap || []).filter(d => d.score !== null);
-  const maxAbs = Math.max(5, ...heat.map(d => Math.abs(d.score)), 0);
-  const lim = Math.ceil(maxAbs);
+function fieldName(stats, id) {
+  return stats.fields.find(f => String(f.id) === String(id))?.name || "字段";
+}
+
+function resolveHeatMode(stats) {
+  const pref = S.heatRange || "auto";
+  if (pref !== "auto") return pref;
+  const today = stats.today || todayStr();
+  const recorded = (stats.heatmap || []).filter(d => d.score !== null).map(d => d.date);
+  if (!recorded.length) return "week";
+  if (recorded.some(d => d >= startOfWeek(today) && d <= today)) return "week";
+  if (recorded.some(d => d >= startOfMonth(today) && d <= today)) return "month";
+  return "year";
+}
+
+function heatYearOf(stats, today) {
+  const years = (stats.heatmap || []).filter(d => d.score !== null).map(d => d.date.slice(0, 4));
+  if (years.includes(today.slice(0, 4))) return today.slice(0, 4);
+  return years.length ? years[years.length - 1] : today.slice(0, 4);
+}
+
+function heatDatesOf(mode, today) {
+  if (mode === "week") {
+    const ws = startOfWeek(today);
+    return Array.from({ length: 7 }, (_, i) => addDays(ws, i));
+  }
+  if (mode === "month") {
+    const ms = startOfMonth(today);
+    const total = Number(endOfMonth(today).slice(8, 10));
+    return Array.from({ length: total }, (_, i) => `${ms.slice(0, 8)}${String(i + 1).padStart(2, "0")}`);
+  }
+  return null;
+}
+
+function heatLim(list) {
+  return Math.max(5, Math.ceil(Math.max(0, ...list.map(d => Math.abs(d.score ?? 0)))));
+}
+
+function heatColor(score, lim) {
+  if (score === null || score === undefined) return ["#f4f4ef", "#8b8a81"];
+  if (Math.abs(score) < 0.05) return ["#eceae4", "#57564f"];
+  const t = Math.min(1, Math.abs(score) / lim);
+  const from = score > 0 ? [214, 231, 223] : [235, 211, 207];
+  const to = score > 0 ? [47, 107, 88] : [184, 86, 78];
+  const rgb = from.map((v, i) => Math.round(v + (to[i] - v) * t));
+  const fg = t > 0.55 ? "#fff" : (score > 0 ? "#1f5545" : "#7d2f29");
+  return [`rgb(${rgb.join(",")})`, fg];
+}
+
+function heatTitle(date, d, future) {
+  if (d) return `${monthDayCN(date)} ${weekdayShort(date)} · 热力 ${fmtSigned(d.score)} · 填了 ${d.filled} 项`;
+  return `${monthDayCN(date)} ${weekdayShort(date)} · ${future ? "未到" : "没有记录"}`;
+}
+
+function heatEmptyHTML() {
+  return `<div class="heat-empty">
+    <div class="he-icon">${ICONS.chart}</div>
+    <div class="he-text"><b>这段时间还没有记录</b><span>写一句今天做了什么，热力就会出现在这里。</span></div>
+    <a class="btn primary sm" href="#journal">去记录</a>
+  </div>`;
+}
+
+function heatComposeHTML(stats, today) {
+  const d = (stats.daily || []).find(x => x.date === today);
+  if (!d) {
+    return `<div class="heat-compose"><div class="hc-title">今日构成</div><div class="hint">今天还没记录，<a class="hint-link" href="#journal">去写一句</a></div></div>`;
+  }
+  const parts = Object.entries(d.scores || {})
+    .map(([fid, score]) => ({ name: fieldName(stats, fid), score }))
+    .sort((x, y) => Math.abs(y.score) - Math.abs(x.score)).slice(0, 5);
+  if (!parts.length) {
+    return `<div class="heat-compose"><div class="hc-title">今日构成 <b>0</b></div><div class="hint">今天只记了不计分的字段。</div></div>`;
+  }
+  const max = Math.max(...parts.map(x => Math.abs(x.score)), 1);
+  return `<div class="heat-compose">
+    <div class="hc-title">今日构成 <b>${fmtSigned(d.score)}</b></div>
+    ${parts.map(x => `<div class="hc-row"><span>${esc(x.name)}</span><b class="${x.score > 0 ? "pos" : "neg"}">${fmtSigned(x.score)}</b>
+      <div class="hc-bar"><i style="width:${Math.max(6, Math.abs(x.score) / max * 100)}%;background:${x.score > 0 ? "#2f6b58" : "#b8564e"}"></i></div></div>`).join("")}
+  </div>`;
+}
+
+function heatYearOption(stats, year) {
+  const from = `${year}-01-01`;
+  const to = `${year}-12-31`;
+  const heat = (stats.heatmap || []).filter(d => d.score !== null && d.date >= from && d.date <= to);
+  const lim = heatLim(heat);
   const byDate = new Map(heat.map(d => [d.date, d]));
   return {
     animationDuration: 300,
@@ -124,7 +204,7 @@ function heatOption(stats) {
     },
     calendar: {
       top: 28, left: 36, right: 12, bottom: 4,
-      range: [heatFrom, heatTo],
+      range: [from, to],
       cellSize: ["auto", 14],
       splitLine: { show: false },
       itemStyle: { color: "#f6f6f2", borderWidth: 2, borderColor: "#fff" },
@@ -139,6 +219,79 @@ function heatOption(stats) {
       emphasis: { itemStyle: { borderColor: "#1b1b18", borderWidth: 1 } },
     }],
   };
+}
+
+function paintHeat(stats) {
+  const body = document.getElementById("heatBody");
+  if (!body) return;
+  const today = stats.today || todayStr();
+  const mode = resolveHeatMode(stats);
+  const map = new Map((stats.heatmap || []).filter(d => d.score !== null).map(d => [d.date, d]));
+  const sub = document.getElementById("heatSub");
+  const stat = document.getElementById("heatStat");
+
+  const setStat = list => {
+    if (!stat) return;
+    if (!list.length) { stat.innerHTML = "暂无记录"; return; }
+    const total = list.reduce((n, d) => n + d.score, 0);
+    const avg = total / list.length;
+    const best = Math.max(...list.map(d => d.score));
+    stat.innerHTML = `已记 <b>${list.length}</b> 天 · 平均 <b>${fmtSigned(avg)}</b> · 最高 <b>${fmtSigned(best)}</b>`;
+  };
+
+  if (mode === "year") {
+    const year = (S.heatRange || "auto") === "auto" ? heatYearOf(stats, today) : today.slice(0, 4);
+    const list = [...map.values()].filter(d => d.date.startsWith(year));
+    setStat(list);
+    if (sub) sub.textContent = `${year === today.slice(0, 4) ? "本年" : year + " 年"} · 红=消耗，灰=无记录，越绿越充实`;
+    if (!list.length) { body.innerHTML = heatEmptyHTML(); return; }
+    body.innerHTML = `<div class="chart tall" id="chHeat"></div>`;
+    chart("chHeat", heatYearOption(stats, year));
+    return;
+  }
+
+  const dates = heatDatesOf(mode, today);
+  const list = dates.map(d => map.get(d)).filter(Boolean);
+  setStat(list);
+  if (sub) sub.textContent = mode === "week" ? "本周 · 红=消耗，灰=无记录" : "本月 · 红=消耗，灰=无记录";
+  if (!list.length) { body.innerHTML = heatEmptyHTML(); return; }
+  const lim = heatLim(list);
+
+  if (mode === "week") {
+    body.innerHTML = `<div class="heat-week-wrap">
+      <div class="heat-week">${dates.map(date => {
+        const d = map.get(date) || null;
+        const future = date > today;
+        const [bg, fg] = heatColor(d ? d.score : null, lim);
+        const cls = ["hw-cell", d ? "has" : "empty", future ? "future" : "", date === today ? "today" : ""].filter(Boolean).join(" ");
+        return `<div class="${cls}" ${future ? "" : `style="background:${bg};color:${fg}"`} title="${esc(heatTitle(date, d, future))}">
+          <div class="hw-top"><span>${weekdayShort(date)}</span><span>${+date.slice(8, 10)}</span></div>
+          <div class="hw-score">${d ? fmtSigned(d.score) : future ? "" : "—"}</div>
+          <div class="hw-meta">${d ? `${d.filled} 项` : future ? "未到" : "无记录"}</div>
+        </div>`;
+      }).join("")}</div>
+      ${heatComposeHTML(stats, today)}
+    </div>`;
+    return;
+  }
+
+  const lead = (parseDate(dates[0]).getDay() + 6) % 7;
+  const cells = [];
+  for (let i = 0; i < lead; i++) cells.push(`<div class="hm-cell blank"></div>`);
+  for (const date of dates) {
+    const d = map.get(date) || null;
+    const future = date > today;
+    const [bg, fg] = heatColor(d ? d.score : null, lim);
+    const cls = ["hm-cell", d ? "has" : "empty", future ? "future" : "", date === today ? "today" : ""].filter(Boolean).join(" ");
+    cells.push(`<div class="${cls}" ${future ? "" : `style="background:${bg};color:${fg}"`} title="${esc(heatTitle(date, d, future))}">
+      <span class="hm-day">${+date.slice(8, 10)}</span>
+      <span class="hm-score">${d ? fmtSigned(d.score) : ""}</span>
+    </div>`);
+  }
+  body.innerHTML = `<div class="heat-month">
+    ${["一", "二", "三", "四", "五", "六", "日"].map(w => `<div class="hm-head">${w}</div>`).join("")}
+    ${cells.join("")}
+  </div>`;
 }
 
 function dailyOption(stats) {
@@ -257,10 +410,16 @@ function paint(stats, apps, entries) {
     <div class="chart-grid">
       <div class="chart-card wide">
         <div class="chart-head">
-          <div><h3>状态热力</h3><p>过去一年每天的行为分 · 红=消耗，灰=无记录，越绿越充实</p></div>
-          <div class="heat-legend"><i class="lg neg"></i>消耗<i class="lg zero"></i>0<i class="lg pos"></i>加分</div>
+          <div><h3>状态热力</h3><p id="heatSub">红=消耗，灰=无记录，越绿越充实</p></div>
+          <div class="heat-tools">
+            <span class="heat-stat" id="heatStat"></span>
+            <div class="seg heat-seg">
+              ${[["auto", "自动", "按数据量自动选择范围"], ["week", "本周", "本周 7 天"], ["month", "本月", "本月日历"], ["year", "本年", "全年热力图"]].map(([k, label, tip]) => `<button data-heat="${k}" title="${tip}" class="${(S.heatRange || "auto") === k ? "on" : ""}">${label}</button>`).join("")}
+            </div>
+            <div class="heat-legend"><i class="lg neg"></i>消耗<i class="lg zero"></i>0<i class="lg pos"></i>加分</div>
+          </div>
         </div>
-        <div class="chart tall" id="chHeat"></div>
+        <div id="heatBody" class="heat-body"></div>
       </div>
       <div class="chart-card">
         <div class="chart-head"><div><h3>每日热力</h3><p>本期每天的得分，鼠标悬停看明细</p></div></div>
@@ -302,7 +461,13 @@ function paint(stats, apps, entries) {
     };
   });
 
-  chart("chHeat", heatOption(stats));
+  host.querySelectorAll("[data-heat]").forEach(b => {
+    b.onclick = () => {
+      S.heatRange = b.dataset.heat;
+      paint(stats, apps, entries);
+    };
+  });
+  paintHeat(stats);
 
   if ((stats.daily || []).length) chart("chDensity", dailyOption(stats));
   else document.getElementById("chDensity").innerHTML = `<div class="empty" style="padding-top:70px"><b>本期还没有记录</b>去「记录」页写一句就会有热力。</div>`;

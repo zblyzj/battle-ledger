@@ -5,6 +5,7 @@ export const S = {
   page: "journal",
   composerDate: null,
   trendField: "score",
+  heatRange: "auto",
   range: { key: "week", from: null, to: null },
   chartInstances: [],
 };
