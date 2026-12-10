@@ -254,9 +254,9 @@ kbd{font:11px var(--font);padding:2px 5px;border:1px solid var(--line-strong);bo
 .chart-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:6px}
 .chart-head h3{font-size:14px;font-weight:600;letter-spacing:-.01em}
 .chart-head p{font-size:11.5px;color:var(--ink-3);margin-top:2px}
-.chart{width:100%;height:280px}
-.chart.tall{height:206px}
-.chart.short{height:236px}
+.chart{width:100%;flex:1 1 auto;min-height:280px;height:auto}
+.chart.tall{min-height:206px}
+.chart.short{min-height:236px}
 .trend-fields{display:flex;gap:5px;flex-wrap:wrap;justify-content:flex-end;max-width:60%}
 .trend-fields button{border:1px solid var(--line);background:#fff;color:var(--ink-2);padding:4px 9px;border-radius:999px;font-size:11px;transition:.15s}
 .trend-fields button:hover{border-color:var(--line-strong)}
@@ -492,7 +492,7 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,.8,.3,1)}
 .rules code,.panel code{background:var(--surface-2);padding:1px 5px;border-radius:5px;font-family:ui-monospace,Consolas,monospace;font-size:11.5px}
 .textarea#fdOptions{font-size:12.5px;line-height:1.8}
 
-.goals-wrap{flex:1;min-height:0;overflow:auto;padding-right:4px}
+.goals-wrap{flex:1;min-height:0;max-height:420px;overflow:auto;padding-right:4px;scrollbar-width:thin}
 
 
 /* ---------- 投递多选 ---------- */
@@ -556,3 +556,8 @@ dialog[open]{animation:pop .22s cubic-bezier(.2,.8,.3,1)}
   .hm-cell{min-height:44px;padding:4px 6px}
   .heat-tools{justify-content:flex-start}
 }
+
+.goals-wrap::-webkit-scrollbar{width:6px}
+.goals-wrap::-webkit-scrollbar-thumb{background:var(--line-strong);border-radius:999px}
+.goals-wrap::-webkit-scrollbar-track{background:transparent}
+.goals-wrap{overscroll-behavior:contain}
