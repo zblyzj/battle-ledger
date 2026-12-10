@@ -237,6 +237,33 @@ try {
   eq("JSON 导出", json.status, 200);
   ok("JSON 导出含记录与投递", json.data.entries.length === 1 && json.data.applications.length === 2);
 
+  // ---- 导入模式：增量 / 覆盖 ----
+  const baseRec = (await api("GET", "/api/applications")).data.find(a => a.company === "示例科技");
+  const merge1 = await api("POST", "/api/applications/import", { mode: "merge", records: [{ company: baseRec.company, position: baseRec.position, appliedAt: baseRec.appliedAt, status: "Offer", note: "终面通过" }] });
+  eq("增量导入更新 1 条", merge1.data.updated, 1);
+  const afterMerge = (await api("GET", "/api/applications")).data.find(a => a.id === baseRec.id);
+  eq("增量保留原平台", afterMerge.platform, baseRec.platform);
+  eq("增量保留原结果", afterMerge.result, baseRec.result);
+  eq("增量写入新状态", afterMerge.status, "Offer");
+  eq("增量写入新备注", afterMerge.note, "终面通过");
+  const sameRec = await api("POST", "/api/applications/import", { mode: "merge", records: [{ ...afterMerge }] });
+  eq("完全相同的记录不写库", sameRec.data.updated, 0);
+  eq("完全相同的记录计入跳过", sameRec.data.skipped, 1);
+  const owRec = await api("POST", "/api/applications/import", { mode: "overwrite", records: [{ company: baseRec.company, position: baseRec.position, platform: "内推", appliedAt: baseRec.appliedAt, status: "已投递" }] });
+  eq("覆盖导入更新 1 条", owRec.data.updated, 1);
+  const afterOw = (await api("GET", "/api/applications")).data.find(a => a.id === baseRec.id);
+  eq("覆盖写入平台", afterOw.platform, "内推");
+  eq("覆盖清空结果", afterOw.result, "");
+  eq("覆盖清空备注", afterOw.note, "");
+
+  // ---- 批量删除 ----
+  const b1 = await api("POST", "/api/applications", { company: "批量删除A", position: "测试", appliedAt: "2026-12-05" });
+  const b2 = await api("POST", "/api/applications", { company: "批量删除B", position: "测试", appliedAt: "2026-12-05" });
+  const batchDel = await api("POST", "/api/applications/batch-delete", { ids: [b1.data.record.id, b2.data.record.id] });
+  eq("批量删除 2 条", batchDel.data.deleted, 2);
+  const remain = (await api("GET", "/api/applications")).data;
+  ok("批量删除后列表不含临时记录", !remain.some(a => a.company.startsWith("批量删除")));
+
   // ---- purge ----
   const purge = await api("DELETE", `/api/fields/${fid}?mode=purge`);
   eq("彻底删除字段", purge.status, 200);

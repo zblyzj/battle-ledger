@@ -40,8 +40,9 @@ function tableHTML(rows) {
     return `<div class="table-wrap"><div class="empty"><div class="icon">${ICONS.send}</div><b>还没有投递记录</b>点「导入」把截图整理出的记录贴进来，或手动新增一条。<br><button class="btn primary sm" data-new-app>新增投递</button></div></div>`;
   }
   return `<div class="table-wrap apps-table-wrap"><table class="apps">
-    <thead><tr><th>公司</th><th>职位</th><th>平台</th><th>投递时间</th><th>状态</th><th>结果 / 备注</th><th></th></tr></thead>
+    <thead><tr><th class="sel"><input type="checkbox" id="appSelectAll" aria-label="全选当前列表"></th><th>公司</th><th>职位</th><th>平台</th><th>投递时间</th><th>状态</th><th>结果 / 备注</th><th></th></tr></thead>
     <tbody>${rows.map(a => `<tr>
+      <td class="sel"><input type="checkbox" data-sel="${a.id}" ${S.appSelected.has(a.id) ? "checked" : ""} aria-label="选择 ${esc(a.company)}"></td>
       <td class="company">${esc(a.company)}</td>
       <td class="position" title="${esc(a.position)}">${esc(a.position || "—")}</td>
       <td class="muted">${esc(a.platform || "—")}</td>
@@ -56,7 +57,7 @@ function tableHTML(rows) {
     </tr>`).join("")}</tbody>
   </table></div>
   <div class="app-cards">${rows.map(a => `<div class="app-card">
-    <div class="row1"><div><div class="co">${esc(a.company)}</div><div class="pos">${esc(a.position || "—")}</div></div>${statusSelect(a)}</div>
+    <div class="row1"><label class="app-check"><input type="checkbox" data-sel="${a.id}" ${S.appSelected.has(a.id) ? "checked" : ""} aria-label="选择 ${esc(a.company)}"></label><div><div class="co">${esc(a.company)}</div><div class="pos">${esc(a.position || "—")}</div></div>${statusSelect(a)}</div>
     <div class="meta"><span>${esc(a.appliedAt)}</span><span>·</span><span>${esc(a.platform || "未填平台")}</span></div>
     ${a.result || a.note ? `<div class="res">${esc([a.result, a.note].filter(Boolean).join(" · "))}</div>` : ""}
     <div style="display:flex;justify-content:flex-end;gap:4px;margin-top:8px">
@@ -73,6 +74,7 @@ export async function renderApplications() {
   S.apps = apps;
   S.appStats = st;
   S.appFilter = S.appFilter || { q: "", status: "all", platform: "all" };
+  S.appSelected = new Set([...(S.appSelected || new Set())].filter(id => apps.some(a => a.id === id)));
 
   const platforms = [...new Set(apps.map(a => a.platform).filter(Boolean))].sort();
   const rows = appFiltered();
@@ -98,6 +100,7 @@ export async function renderApplications() {
         ${platforms.map(p => `<option ${S.appFilter.platform === p ? "selected" : ""}>${esc(p)}</option>`).join("")}
       </select>
       <span class="spacer"></span>
+      <div id="selBar" class="sel-bar"></div>
       <span class="hint">共 ${rows.length} 条</span>
     </div>
     <div id="appList">${tableHTML(rows)}</div>`;
@@ -106,24 +109,87 @@ export async function renderApplications() {
   document.getElementById("importApps").onclick = openImportDialog;
   document.getElementById("appSearch").oninput = debounce(e => {
     S.appFilter.q = e.target.value;
-    document.getElementById("appList").innerHTML = tableHTML(appFiltered());
-    bindAppRows();
+    refreshAppList();
   }, 180);
   document.getElementById("appStatus").onchange = e => {
     S.appFilter.status = e.target.value;
-    document.getElementById("appList").innerHTML = tableHTML(appFiltered());
-    bindAppRows();
+    refreshAppList();
   };
   document.getElementById("appPlatform").onchange = e => {
     S.appFilter.platform = e.target.value;
-    document.getElementById("appList").innerHTML = tableHTML(appFiltered());
-    bindAppRows();
+    refreshAppList();
   };
   bindAppRows();
 }
 
+function visibleIds() {
+  return appFiltered().map(a => a.id);
+}
+
+function syncSelectionUI() {
+  const host = document.getElementById("page-applications");
+  if (!host) return;
+  const ids = visibleIds();
+  const all = document.getElementById("appSelectAll");
+  if (all) {
+    const picked = ids.filter(id => S.appSelected.has(id)).length;
+    all.checked = ids.length > 0 && picked === ids.length;
+    all.indeterminate = picked > 0 && picked < ids.length;
+  }
+  const bar = document.getElementById("selBar");
+  if (!bar) return;
+  const n = S.appSelected.size;
+  bar.classList.toggle("on", n > 0);
+  bar.innerHTML = n ? `已选 <b>${n}</b> 条<button class="btn sm danger" id="batchDel">${ICONS.trash}删除</button><button class="btn ghost sm" id="clearSel">取消</button>` : "";
+  if (n) {
+    bar.querySelector("#batchDel").onclick = batchDeleteSelected;
+    bar.querySelector("#clearSel").onclick = () => { S.appSelected.clear(); refreshAppList(); };
+  }
+}
+
+function refreshAppList() {
+  const list = document.getElementById("appList");
+  if (!list) return;
+  list.innerHTML = tableHTML(appFiltered());
+  bindAppRows();
+}
+
+async function batchDeleteSelected() {
+  const ids = [...S.appSelected];
+  if (!ids.length) return;
+  const ok = await confirmAction({
+    title: `删除选中的 ${ids.length} 条投递？`,
+    message: "删除后不能恢复。",
+    confirmText: "删除", danger: true,
+  });
+  if (!ok) return;
+  try {
+    const res = await api("/api/applications/batch-delete", { method: "POST", body: { ids } });
+    toast(`已删除 ${res.deleted} 条`, "ok");
+    S.appSelected.clear();
+    await renderApplications();
+  } catch (e) { toast(e.message, "err"); }
+}
+
 function bindAppRows() {
   const host = document.getElementById("page-applications");
+  host.querySelectorAll("[data-sel]").forEach(cb => {
+    cb.onchange = () => {
+      const id = Number(cb.dataset.sel);
+      if (cb.checked) S.appSelected.add(id); else S.appSelected.delete(id);
+      host.querySelectorAll(`[data-sel="${id}"]`).forEach(el => { el.checked = cb.checked; });
+      syncSelectionUI();
+    };
+  });
+  const selectAll = host.querySelector("#appSelectAll");
+  if (selectAll) {
+    selectAll.onchange = () => {
+      const ids = visibleIds();
+      ids.forEach(id => { if (selectAll.checked) S.appSelected.add(id); else S.appSelected.delete(id); });
+      refreshAppList();
+    };
+  }
+  syncSelectionUI();
   host.querySelectorAll("[data-new-app]").forEach(b => b.onclick = () => openAppDialog(null));
   host.querySelectorAll("[data-edit-app]").forEach(b => {
     b.onclick = () => openAppDialog(S.apps.find(a => a.id === Number(b.dataset.editApp)));
@@ -302,7 +368,7 @@ export function openImportDialog() {
   const dlg = document.getElementById("importDialog");
   dlg.innerHTML = `<div class="dialog-panel" style="max-width:720px">
     <div class="dialog-head">
-      <div><h3>导入投递记录</h3><p>支持 JSON / CSV / TSV。重复的会自动跳过。</p></div>
+      <div><h3>导入投递记录</h3><p>支持 JSON / CSV / TSV。可选择增量合并或整体覆盖。</p></div>
       <button class="x" data-x>${ICONS.close}</button>
     </div>
     <div class="dialog-body">
@@ -315,6 +381,14 @@ export function openImportDialog() {
       <div style="display:flex;align-items:center;gap:10px;margin-top:10px;flex-wrap:wrap">
         <label class="btn sm" style="cursor:pointer">${ICONS.upload}选择文件<input type="file" id="importFile" accept=".json,.csv,.tsv,.txt" style="display:none"></label>
         <span class="hint" id="importStatus">等待粘贴或选择文件</span>
+      </div>
+      <div class="field" style="margin-top:14px">
+        <label>导入方式</label>
+        <div class="seg" id="importMode">
+          <button type="button" data-mode="merge" class="on">增量合并</button>
+          <button type="button" data-mode="overwrite">覆盖</button>
+        </div>
+        <span class="hint" id="importModeHint">增量：同一公司 + 职位 + 日期，只更新有变化的字段；完全相同的跳过，新记录新增。</span>
       </div>
       <div id="importPreview" style="margin-top:12px"></div>
       <div class="threshold-preview" style="margin-top:14px;line-height:1.7">
@@ -332,6 +406,17 @@ export function openImportDialog() {
   </div>`;
 
   let parsed = { records: [], error: "" };
+  let mode = "merge";
+  const modeHint = dlg.querySelector("#importModeHint");
+  dlg.querySelectorAll("#importMode [data-mode]").forEach(b => {
+    b.onclick = () => {
+      mode = b.dataset.mode;
+      dlg.querySelectorAll("#importMode [data-mode]").forEach(x => x.classList.toggle("on", x === b));
+      modeHint.textContent = mode === "overwrite"
+        ? "覆盖：同一公司 + 职位 + 日期的记录整体替换，空字段也会被清空。"
+        : "增量：同一公司 + 职位 + 日期，只更新有变化的字段；完全相同的跳过，新记录新增。";
+    };
+  });
   const close = () => closeDialog("importDialog");
   dlg.querySelector("[data-x]").onclick = close;
   dlg.querySelector("[data-cancel]").onclick = close;
@@ -380,8 +465,11 @@ export function openImportDialog() {
     const btn = dlg.querySelector("[data-do]");
     btn.disabled = true;
     try {
-      const res = await api("/api/applications/import", { method: "POST", body: { records: parsed.records } });
-      toast(`导入 ${res.inserted} 条，跳过 ${res.skipped} 条`, "ok");
+      const res = await api("/api/applications/import", { method: "POST", body: { records: parsed.records, mode } });
+      const parts = [`新增 ${res.inserted} 条`];
+      if (res.updated) parts.push(`${mode === "overwrite" ? "覆盖" : "更新"} ${res.updated} 条`);
+      if (res.skipped) parts.push(`跳过 ${res.skipped} 条`);
+      toast(parts.join("，"), "ok");
       if (res.errors?.length) console.warn("导入错误", res.errors);
       close();
       await renderApplications();

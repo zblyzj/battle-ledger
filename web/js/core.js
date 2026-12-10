@@ -1,7 +1,7 @@
 /* 公共状态、请求、工具、确认框、图标 */
 export const S = {
   meta: null, fields: [], groups: [], settings: {}, statuses: [],
-  entries: [], stats: null, apps: [], appStats: null,
+  entries: [], stats: null, apps: [], appStats: null, appSelected: new Set(),
   page: "journal",
   composerDate: null,
   trendField: "score",

@@ -10,7 +10,7 @@ import {
 import { buildStats } from "./stats.js";
 import {
   APP_STATUSES, listApplications, getApplication, createApplication,
-  updateApplication, deleteApplication, importApplications, applicationStats, applicationsCsv,
+  updateApplication, deleteApplication, deleteApplications, importApplications, applicationStats, applicationsCsv,
 } from "./apps.js";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -145,11 +145,18 @@ const routes = [
   ["POST", /^\/api\/applications\/import$/, async ({ body }) => {
     const records = Array.isArray(body) ? body : (Array.isArray(body?.records) ? body.records : []);
     if (!records.length) throw new HttpError(400, "没有可导入的记录");
-    return importApplications(db, records);
+    return importApplications(db, records, { mode: body?.mode === "overwrite" ? "overwrite" : "merge" });
+  }],
+  ["POST", /^\/api\/applications\/batch-delete$/, async ({ body }) => {
+    const ids = Array.isArray(body?.ids) ? body.ids : [];
+    const out = deleteApplications(db, ids);
+    if (!out.deleted) throw new HttpError(400, "没有可删除的记录");
+    return out;
   }],
   ["POST", /^\/api\/applications$/, async ({ body }) => {
-    if (Array.isArray(body)) return importApplications(db, body);
-    if (Array.isArray(body.records)) return importApplications(db, body.records);
+    const mode = body?.mode === "overwrite" ? "overwrite" : "merge";
+    if (Array.isArray(body)) return importApplications(db, body, { mode });
+    if (Array.isArray(body?.records)) return importApplications(db, body.records, { mode });
     return createApplication(db, body);
   }],
   ["PUT", /^\/api\/applications\/(\d+)$/, async ({ params, body }) => updateApplication(db, params[0], body)],

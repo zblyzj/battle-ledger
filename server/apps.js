@@ -126,17 +126,88 @@ export function deleteApplication(db, id) {
   return { deleted: r.changes > 0 };
 }
 
-export function importApplications(db, records) {
+function hasKey(input, names) {
+  return names.some(n => Object.prototype.hasOwnProperty.call(input, n) && input[n] !== undefined && input[n] !== null);
+}
+
+function normalizeRecord(input) {
+  const src = input || {};
+  const rawStatus = src.status ?? src["状态"];
+  return {
+    company: String(src.company ?? src["公司"] ?? "").trim(),
+    position: String(src.position ?? src["职位"] ?? src["岗位"] ?? "").trim(),
+    appliedAt: normalizeDate(src.appliedAt ?? src.applied_at ?? src["投递时间"] ?? src["日期"]),
+    status: normalizeStatus(rawStatus),
+    statusRaw: String(rawStatus ?? "").trim(),
+    platform: String(src.platform ?? src["平台"] ?? "").trim(),
+    result: String(src.result ?? src["结果"] ?? "").trim(),
+    link: String(src.link ?? src["链接"] ?? "").trim(),
+    note: String(src.note ?? src["备注"] ?? "").trim(),
+    has: {
+      status: hasKey(src, ["status", "状态"]),
+      platform: hasKey(src, ["platform", "平台"]),
+      result: hasKey(src, ["result", "结果"]),
+      link: hasKey(src, ["link", "链接"]),
+      note: hasKey(src, ["note", "备注"]),
+    },
+  };
+}
+
+const SAME_COLUMNS = [
+  ["company", "company"], ["position", "position"], ["platform", "platform"],
+  ["applied_at", "appliedAt"], ["status", "status"], ["result", "result"],
+  ["link", "link"], ["note", "note"],
+];
+
+/**
+ * 导入投递记录。
+ * mode = "merge"（默认，增量）：只更新有变化的字段，空值不覆盖，完全相同的跳过。
+ * mode = "overwrite"（覆盖）：同一公司 + 职位 + 日期的记录整体替换。
+ */
+export function importApplications(db, records, { mode = "merge" } = {}) {
   const list = Array.isArray(records) ? records : [];
-  const result = { inserted: 0, skipped: 0, errors: [] };
+  const overwrite = mode === "overwrite";
+  const result = { inserted: 0, updated: 0, unchanged: 0, skipped: 0, errors: [], mode: overwrite ? "overwrite" : "merge" };
   db.exec("BEGIN");
   try {
     for (let i = 0; i < list.length; i++) {
-      const rec = list[i];
+      const rec = list[i] || {};
       try {
-        const r = createApplication(db, rec || {}, { dedupe: true });
-        if (r.created) result.inserted++;
-        else result.skipped++;
+        const norm = normalizeRecord(rec);
+        if (!norm.company) throw new HttpError(400, "公司名称不能为空");
+        const fp = fingerprint(norm.company, norm.position, norm.appliedAt);
+        const cur = db.prepare("SELECT * FROM application WHERE fingerprint=?").get(fp);
+
+        if (!cur) {
+          const r = createApplication(db, rec, { dedupe: true });
+          if (r.created) result.inserted++;
+          else { result.unchanged++; result.skipped++; }
+          continue;
+        }
+
+        if (overwrite) {
+          const same = SAME_COLUMNS.every(([col, key]) => String(cur[col] ?? "") === String(norm[key] ?? ""));
+          if (same) { result.unchanged++; result.skipped++; continue; }
+          db.prepare(`UPDATE application SET company=?, position=?, platform=?, applied_at=?, status=?, result=?, link=?, note=?, fingerprint=?, updated_at=? WHERE id=?`).run(
+            norm.company, norm.position, norm.platform, norm.appliedAt, norm.status,
+            norm.result, norm.link, norm.note, fp, new Date().toISOString(), cur.id
+          );
+          result.updated++;
+          continue;
+        }
+
+        const patch = {};
+        if (norm.has.platform && norm.platform && norm.platform !== (cur.platform || "")) patch.platform = norm.platform;
+        if (norm.has.result && norm.result && norm.result !== (cur.result || "")) patch.result = norm.result;
+        if (norm.has.link && norm.link && norm.link !== (cur.link || "")) patch.link = norm.link;
+        if (norm.has.note && norm.note && norm.note !== (cur.note || "")) patch.note = norm.note;
+        if (norm.has.status && norm.statusRaw && norm.status !== cur.status) patch.status = norm.status;
+        const keys = Object.keys(patch);
+        if (!keys.length) { result.unchanged++; result.skipped++; continue; }
+        db.prepare(`UPDATE application SET ${keys.map(k => k + "=?").join(", ")}, updated_at=? WHERE id=?`).run(
+          ...keys.map(k => patch[k]), new Date().toISOString(), cur.id
+        );
+        result.updated++;
       } catch (e) {
         result.errors.push({ index: i, company: rec && (rec.company || rec["公司"]) || "", message: e.message });
         result.skipped++;
@@ -148,6 +219,13 @@ export function importApplications(db, records) {
     throw e;
   }
   return result;
+}
+
+export function deleteApplications(db, ids) {
+  const list = [...new Set((Array.isArray(ids) ? ids : []).map(Number).filter(n => Number.isFinite(n) && n > 0))];
+  if (!list.length) return { deleted: 0 };
+  const r = db.prepare(`DELETE FROM application WHERE id IN (${list.map(() => "?").join(",")})`).run(...list);
+  return { deleted: r.changes };
 }
 
 export function applicationStats(db, { from, to } = {}) {
