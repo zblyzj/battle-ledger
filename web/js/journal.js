@@ -99,7 +99,8 @@ function chipField(f, v) {
       ? `<select id="${id}" data-field="${f.id}"><option value="">—</option><option value="1" ${String(v) === "1" ? "selected" : ""}>是</option><option value="0" ${String(v) === "0" ? "selected" : ""}>否</option></select>`
       : `<input id="${id}" data-field="${f.id}" type="${f.type === "number" ? "number" : "text"}" step="any" inputmode="decimal" value="${esc(v ?? "")}" placeholder="—">`;
   const tip = [f.weight ? `分值 ${fmtSigned(f.weight)}` : "不计分", f.target != null ? `目标 ${fmtNum(f.target)}${f.unit || ""}` : ""].filter(Boolean).join(" · ");
-  return `<div class="chip-field ${f.type === "select" || f.type === "boolean" ? "wide" : ""}" title="${esc(f.name)}${tip ? " · " + esc(tip) : ""}">
+  const cls = f.type === "select" || f.type === "boolean" ? "wide" : f.type === "text" ? "text" : "";
+  return `<div class="chip-field ${cls}" title="${esc(f.name)}${tip ? " · " + esc(tip) : ""}">
     <label for="${id}">${esc(f.name)}</label>
     ${control}
     ${f.unit && f.type === "number" ? `<span class="unit">${esc(f.unit)}</span>` : ""}
@@ -131,9 +132,7 @@ function composerHTML() {
     </div>
     <textarea class="main" id="composerSummary" rows="2" placeholder="今天做了什么？一两句话就行——投了几份简历、做了什么、学到什么…">${esc(e ? e.summary || "" : "")}</textarea>
     ${quick.length ? `<div class="quick"><div class="chip-fields">${quick.map(f => chipField(f, vals[f.id])).join("")}</div></div>` : ""}
-    ${rest.length ? `<div class="composer-fields">
-      ${rest.map(f => `<div class="field"><label><span class="group-tag">${esc(f.group)}</span>${esc(f.name)}${f.unit ? ` · ${esc(f.unit)}` : ""}${f.weight ? `<span class="w-tag ${f.weight < 0 ? "neg" : "pos"}">${fmtSigned(f.weight)}</span>` : ""}</label>${fieldInput(f, vals[f.id])}</div>`).join("")}
-    </div>` : ""}
+    ${rest.length ? `<div class="composer-extra"><div class="chip-fields">${rest.map(f => chipField(f, vals[f.id])).join("")}</div></div>` : ""}
     <div class="composer-note">
       <label>补充 / 复盘（可选）</label>
       <textarea class="textarea" id="composerNote" rows="2" placeholder="更细的记录、想法、卡点…">${esc(e ? e.note || "" : "")}</textarea>
