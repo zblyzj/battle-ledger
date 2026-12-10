@@ -39,7 +39,7 @@ const SEED_FIELDS = [
   { name: "AI 学习", group: "创作", type: "number", unit: "分钟", agg: "sum", direction: "up", target: 315, excellent: 400, quick: 1, weight: 8 },
   { name: "内容产出", group: "创作", type: "number", unit: "条", agg: "sum", direction: "up", target: 7, excellent: 10, quick: 1, weight: 6 },
   { name: "自媒体发布", group: "创作", type: "number", unit: "条", agg: "sum", direction: "up", target: 3, excellent: 5, quick: 0, weight: 5 },
-  { name: "Token 消耗", group: "创作", type: "number", unit: "元", agg: "sum", direction: "down", period: "day", target: 5, excellent: null, quick: 0, weight: -2 },
+  { name: "Token 消耗", group: "创作", type: "number", unit: "元", agg: "sum", direction: "up", period: "day", target: 5, excellent: null, quick: 0, weight: 3 },
   { name: "运动", group: "身体", type: "number", unit: "分钟", agg: "sum", direction: "up", target: 315, excellent: 400, quick: 1, weight: 6 },
   { name: "睡眠", group: "身体", type: "number", unit: "小时", agg: "avg", direction: "up", target: 7, excellent: 7.5, quick: 1, weight: 6 },
   { name: "体重", group: "身体", type: "number", unit: "kg", agg: "avg", direction: "none", target: null, excellent: null, quick: 0, weight: 0 },
@@ -55,10 +55,10 @@ const DEFAULT_OPTION_SCORES = {
 };
 const DEFAULT_WEIGHTS = {
   "现金收入": 10, "闪送时长": 0, "AI 学习": 8, "内容产出": 6, "自媒体发布": 5,
-  "Token 消耗": -2, "运动": 6, "睡眠": 6, "体重": 0, "今日状态": 0, "产出物": 4,
+  "Token 消耗": 3, "运动": 6, "睡眠": 6, "体重": 0, "今日状态": 0, "产出物": 4,
 };
 
-const SCHEMA_VERSION = 5;
+const SCHEMA_VERSION = 6;
 
 /**
  * 旧版台账的 field 表字段完全不同。直接复用会启动失败，
@@ -175,6 +175,16 @@ function migrate(db, fromVersion = 0) {
   if (!cols.has("show_in_journal")) db.exec("ALTER TABLE field ADD COLUMN show_in_journal INTEGER NOT NULL DEFAULT 1");
   if (fromVersion > 0 && fromVersion < 5) backfillScoreFields(db);
   if (fromVersion > 0 && fromVersion < 4) ensureTokenField(db);
+  if (fromVersion > 0 && fromVersion < 6) fixTokenSignal(db);
+}
+
+function fixTokenSignal(db) {
+  const f = db.prepare("SELECT id, weight, direction FROM field WHERE name='Token 消耗'").get();
+  if (!f) return;
+  // Token 消耗代表在干活，是正向信号：越高越好。
+  if (Number(f.weight) < 0 || f.direction === "down") {
+    db.prepare("UPDATE field SET weight=3, direction='up', period='day', target=COALESCE(target, 5) WHERE id=?").run(f.id);
+  }
 }
 
 function parseOptionJson(json) {
@@ -217,7 +227,7 @@ function ensureTokenField(db) {
   db.prepare(`INSERT INTO field
     (name, group_name, data_type, unit, options_json, agg, direction, period, target, excellent, show_quick, weight, show_in_journal, sort_order, created_at)
     VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
-    "Token 消耗", "创作", "number", "元", "[]", "sum", "down", "day", 5, null, 0, -2, 1, maxSort + 10, new Date().toISOString()
+    "Token 消耗", "创作", "number", "元", "[]", "sum", "up", "day", 5, null, 0, 3, 1, maxSort + 10, new Date().toISOString()
   );
 }
 

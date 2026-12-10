@@ -174,7 +174,10 @@ try {
 
   // ---- 热力值 / 记录页字段 ----
   const tokenField = meta.data.fields.find(f => f.name === "Token 消耗");
-  ok("默认含 Token 消耗字段", !!tokenField && tokenField.unit === "元" && tokenField.weight < 0, JSON.stringify(tokenField));
+  ok("默认含 Token 消耗字段", !!tokenField && tokenField.unit === "元" && tokenField.weight > 0 && tokenField.direction === "up", JSON.stringify(tokenField));
+  await api("PUT", `/api/entries/${eid}`, { values: { [tokenField.id]: 5 } });
+  const tokenStats = await api("GET", "/api/stats?from=2026-12-10&to=2026-12-10");
+  eq("Token 消耗按正向给分", tokenStats.data.daily[0].scores[tokenField.id], 3);
   const burn = await api("POST", "/api/fields", { name: "熬夜", type: "number", unit: "小时", weight: -6, target: 1, direction: "up", period: "day" });
   eq("创建消耗型字段", burn.status, 200);
   eq("消耗型字段分值", burn.data.weight, -6);
