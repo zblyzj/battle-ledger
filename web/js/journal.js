@@ -132,9 +132,7 @@ function composerHTML() {
     <textarea class="main" id="composerSummary" rows="2" placeholder="今天做了什么？一两句话就行——投了几份简历、做了什么、学到什么…">${esc(e ? e.summary || "" : "")}</textarea>
     ${quick.length ? `<div class="quick"><div class="chip-fields">${quick.map(f => chipField(f, vals[f.id])).join("")}</div></div>` : ""}
     ${rest.length ? `<div class="composer-fields">
-      ${groupFields(rest).map(([g, list]) =>
-        `<div class="group-head">${esc(g)}</div>` + list.map(f => `<div class="field"><label>${esc(f.name)}${f.unit ? ` · ${esc(f.unit)}` : ""}${f.weight ? `<span class="w-tag ${f.weight < 0 ? "neg" : "pos"}">${fmtSigned(f.weight)}</span>` : ""}</label>${fieldInput(f, vals[f.id])}</div>`).join("")
-      ).join("")}
+      ${rest.map(f => `<div class="field"><label><span class="group-tag">${esc(f.group)}</span>${esc(f.name)}${f.unit ? ` · ${esc(f.unit)}` : ""}${f.weight ? `<span class="w-tag ${f.weight < 0 ? "neg" : "pos"}">${fmtSigned(f.weight)}</span>` : ""}</label>${fieldInput(f, vals[f.id])}</div>`).join("")}
     </div>` : ""}
     <div class="composer-note">
       <label>补充 / 复盘（可选）</label>
