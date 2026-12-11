@@ -58,7 +58,7 @@ const DEFAULT_WEIGHTS = {
   "Token 消耗": 3, "运动": 6, "睡眠": 6, "体重": 0, "今日状态": 0, "产出物": 4,
 };
 
-const SCHEMA_VERSION = 6;
+const SCHEMA_VERSION = 7;
 
 /**
  * 旧版台账的 field 表字段完全不同。直接复用会启动失败，
@@ -132,6 +132,7 @@ function migrate(db, fromVersion = 0) {
     show_quick INTEGER NOT NULL DEFAULT 1,
     weight REAL DEFAULT 0,
     show_in_journal INTEGER NOT NULL DEFAULT 1,
+    show_in_overview INTEGER NOT NULL DEFAULT 1,
     active INTEGER NOT NULL DEFAULT 1,
     sort_order INTEGER NOT NULL DEFAULT 0,
     created_at TEXT
@@ -173,6 +174,7 @@ function migrate(db, fromVersion = 0) {
   const cols = new Set(db.prepare("PRAGMA table_info(field)").all().map(c => c.name));
   if (!cols.has("weight")) db.exec("ALTER TABLE field ADD COLUMN weight REAL");
   if (!cols.has("show_in_journal")) db.exec("ALTER TABLE field ADD COLUMN show_in_journal INTEGER NOT NULL DEFAULT 1");
+  if (!cols.has("show_in_overview")) db.exec("ALTER TABLE field ADD COLUMN show_in_overview INTEGER NOT NULL DEFAULT 1");
   if (fromVersion > 0 && fromVersion < 5) backfillScoreFields(db);
   if (fromVersion > 0 && fromVersion < 4) ensureTokenField(db);
   if (fromVersion > 0 && fromVersion < 6) fixTokenSignal(db);
@@ -272,6 +274,7 @@ export function mapField(f) {
     period: f.period, target: f.target, excellent: f.excellent,
     weight: f.weight === null || f.weight === undefined ? 0 : Number(f.weight),
     quick: !!f.show_quick, journal: f.show_in_journal === undefined || f.show_in_journal === null ? true : !!f.show_in_journal,
+    overview: f.show_in_overview === undefined || f.show_in_overview === null ? true : !!f.show_in_overview,
     active: !!f.active, sort: f.sort_order,
   };
 }
@@ -327,8 +330,8 @@ export function createField(db, input) {
   const direction = DIRECTIONS.has(input.direction) ? input.direction : "up";
   const weight = clampWeight(input.weight, direction === "none" ? 0 : 5);
   const r = db.prepare(`INSERT INTO field
-    (name, group_name, data_type, unit, options_json, agg, direction, period, target, excellent, show_quick, weight, show_in_journal, sort_order, created_at)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
+    (name, group_name, data_type, unit, options_json, agg, direction, period, target, excellent, show_quick, weight, show_in_journal, show_in_overview, sort_order, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`).run(
     name,
     String(input.group || "记录").trim() || "记录",
     type,
@@ -342,6 +345,7 @@ export function createField(db, input) {
     input.quick === false || input.quick === 0 ? 0 : 1,
     weight,
     input.journal === false || input.journal === 0 ? 0 : 1,
+    input.overview === false || input.overview === 0 ? 0 : 1,
     maxSort + 10,
     new Date().toISOString()
   );
@@ -364,7 +368,7 @@ export function updateField(db, id, patch) {
   const excellent = patch.excellent !== undefined ? num(patch.excellent) : cur.excellent;
   if (target !== null && !Number.isFinite(target)) throw new HttpError(400, "阈值必须是数字");
   if (excellent !== null && !Number.isFinite(excellent)) throw new HttpError(400, "优秀值必须是数字");
-  db.prepare(`UPDATE field SET name=?, group_name=?, data_type=?, unit=?, options_json=?, agg=?, direction=?, period=?, target=?, excellent=?, show_quick=?, weight=?, show_in_journal=?, active=? WHERE id=?`).run(
+  db.prepare(`UPDATE field SET name=?, group_name=?, data_type=?, unit=?, options_json=?, agg=?, direction=?, period=?, target=?, excellent=?, show_quick=?, weight=?, show_in_journal=?, show_in_overview=?, active=? WHERE id=?`).run(
     name,
     patch.group !== undefined ? (String(patch.group).trim() || "记录") : cur.group,
     type,
@@ -377,6 +381,7 @@ export function updateField(db, id, patch) {
     patch.quick !== undefined ? (patch.quick ? 1 : 0) : (cur.quick ? 1 : 0),
     patch.weight !== undefined ? clampWeight(patch.weight, cur.weight) : cur.weight,
     patch.journal !== undefined ? (patch.journal ? 1 : 0) : (cur.journal ? 1 : 0),
+    patch.overview !== undefined ? (patch.overview ? 1 : 0) : (cur.overview ? 1 : 0),
     patch.active !== undefined ? (patch.active ? 1 : 0) : (cur.active ? 1 : 0),
     cur.id
   );

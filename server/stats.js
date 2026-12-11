@@ -84,7 +84,7 @@ export function buildStats(db, { from, to, heatDays = 364 } = {}) {
     const value = aggValue(f, entries);
     return {
       id: f.id, name: f.name, group: f.group, unit: f.unit, type: f.type,
-      agg: f.agg, weight: f.weight, filled, value: round(value, 2),
+      agg: f.agg, weight: f.weight, overview: f.overview, filled, value: round(value, 2),
       sum: round(nums.reduce((a, b) => a + b, 0), 2),
       avg: nums.length ? round(nums.reduce((a, b) => a + b, 0) / nums.length, 2) : null,
       max: nums.length ? round(Math.max(...nums), 2) : null,
@@ -93,7 +93,7 @@ export function buildStats(db, { from, to, heatDays = 364 } = {}) {
   });
 
   const goals = fields
-    .filter(f => f.period !== "none" && f.target !== null && f.target !== undefined)
+    .filter(f => f.overview !== false && f.period !== "none" && f.target !== null && f.target !== undefined)
     .map(f => {
       const r = periodRange(f.period, today);
       const scoped = listEntries(db, { from: r.from, to: r.to, limit: 400 });

@@ -115,6 +115,15 @@ try {
   eq("POST /api/fields/:id/restore", restored.status, 200);
   ok("字段恢复成功", restored.data.active === true);
 
+  // ---- 概览页显示开关 ----
+  const ovField = await api("POST", "/api/fields", { name: "概览隐藏", type: "number", target: 10, direction: "up" });
+  eq("默认在概览显示", ovField.data.overview, true);
+  const ovOff = await api("PUT", `/api/fields/${ovField.data.id}`, { overview: false });
+  eq("概览隐藏开关", ovOff.data.overview, false);
+  const ovStats = await api("GET", "/api/stats?from=2026-12-01&to=2026-12-31");
+  ok("隐藏字段不出现在目标进度", !ovStats.data.goals.some(g => g.name === "概览隐藏"));
+  await api("DELETE", `/api/fields/${ovField.data.id}?mode=purge`);
+
   // ---- entries CRUD ----
   const values = {};
   values[meta.data.fields[0].id] = 0; // 0 必须算有效值

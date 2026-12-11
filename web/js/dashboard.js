@@ -168,11 +168,13 @@ function heatComposeHTML(stats, today) {
   if (!d) {
     return `<div class="heat-compose"><div class="hc-title">今日构成</div><div class="hint">今天还没记录，<a class="hint-link" href="#journal">去写一句</a></div></div>`;
   }
+  const shown = new Set(stats.fields.filter(f => f.overview !== false).map(f => String(f.id)));
   const parts = Object.entries(d.scores || {})
+    .filter(([fid]) => shown.has(String(fid)))
     .map(([fid, score]) => ({ name: fieldName(stats, fid), score }))
     .sort((x, y) => Math.abs(y.score) - Math.abs(x.score)).slice(0, 5);
   if (!parts.length) {
-    return `<div class="heat-compose"><div class="hc-title">今日构成 <b>0</b></div><div class="hint">今天只记了不计分的字段。</div></div>`;
+    return `<div class="heat-compose"><div class="hc-title">今日构成 <b>0</b></div><div class="hint">今天记录的字段都设为不在概览显示了。</div></div>`;
   }
   const max = Math.max(...parts.map(x => Math.abs(x.score)), 1);
   return `<div class="heat-compose">
@@ -297,6 +299,7 @@ function paintHeat(stats) {
 function dailyOption(stats) {
   const daily = stats.daily || [];
   const fieldName = id => (stats.fields.find(f => String(f.id) === String(id))?.name) || "字段";
+  const shown = new Set(stats.fields.filter(f => f.overview !== false).map(f => String(f.id)));
   return {
     animationDuration: 300,
     grid: { left: 12, right: 16, top: 18, bottom: 6, containLabel: true },
@@ -307,6 +310,7 @@ function dailyOption(stats) {
         const d = daily[p[0].dataIndex];
         if (!d) return "";
         const parts = Object.entries(d.scores || {})
+          .filter(([fid]) => shown.has(String(fid)))
           .sort((a, b) => Math.abs(b[1]) - Math.abs(a[1])).slice(0, 6)
           .map(([fid, sc]) => `${esc(fieldName(fid))} <b>${fmtSigned(sc)}</b>`).join("<br/>");
         return `<b>${d.date}</b> · 热力 <b>${fmtSigned(d.score)}</b>${parts ? `<br/>${parts}` : ""}`;
@@ -393,8 +397,10 @@ function paint(stats, apps, entries) {
   ensureTheme();
   const range = { from: S.range.from, to: S.range.to };
   const rangeLabel = range.from === range.to ? monthDayCN(range.from) : `${monthDayCN(range.from)} – ${monthDayCN(range.to)}`;
-  const numericFields = (stats.fields || []).filter(f => f.type === "number");
-  const trendKey = S.trendField ?? "score";
+  const numericFields = (stats.fields || []).filter(f => f.type === "number" && f.overview !== false);
+  let trendKey = S.trendField ?? "score";
+  if (trendKey !== "score" && !numericFields.some(f => String(f.id) === String(trendKey))) trendKey = "score";
+  S.trendField = trendKey;
 
   const host = document.getElementById("page-dashboard");
   host.innerHTML = `

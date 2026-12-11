@@ -27,13 +27,14 @@ function parseOptionLines(text) {
 function fieldRows() {
   return groupOrder().map(g => {
     const list = S.fields.filter(f => f.group === g);
-    return `<tr><td colspan="6" class="group-row">${esc(g)}</td></tr>
+    return `<tr><td colspan="7" class="group-row">${esc(g)}</td></tr>
       ${list.map((f, i) => `<tr data-fid="${f.id}">
         <td><span class="fname">${esc(f.name)}</span><span class="mini-tag">${typeLabel(f.type)}</span>${f.quick ? '<span class="mini-tag on">置顶</span>' : ""}${Object.values(f.optionScores || {}).some(v => v) ? '<span class="mini-tag">选项分</span>' : ""}</td>
         <td><span class="weight ${f.weight > 0 ? "pos" : f.weight < 0 ? "neg" : ""}">${fmtSigned(f.weight)}</span></td>
         <td class="muted">${esc(aggLabel(f.agg))}${f.unit ? " · " + esc(f.unit) : ""}</td>
         <td class="muted">${f.target === null || f.target === undefined ? "—" : thresholdText(f)}</td>
         <td><button class="mini-btn ${f.journal ? "on" : ""}" data-journal="${f.id}" title="点击切换是否在记录页显示">${f.journal ? "显示" : "隐藏"}</button></td>
+        <td><button class="mini-btn ${f.overview ? "on" : ""}" data-overview="${f.id}" title="点击切换是否在概览页显示">${f.overview ? "显示" : "隐藏"}</button></td>
         <td class="ops">
           <button data-move="-1" title="上移" ${i === 0 ? "disabled style=opacity:.25" : ""}>${ICONS.up}</button>
           <button data-move="1" title="下移" ${i === list.length - 1 ? "disabled style=opacity:.25" : ""}>${ICONS.down}</button>
@@ -73,11 +74,11 @@ export async function renderSettings() {
 
       <div class="panel">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:12px;margin-bottom:12px">
-          <div><h2>字段</h2><p class="desc" style="margin-bottom:0">填什么、怎么统计、分值多少、要不要出现在记录页，都在这里定义。阈值达到 / 未达会以不同颜色展示。</p></div>
+          <div><h2>字段</h2><p class="desc" style="margin-bottom:0">填什么、怎么统计、分值多少、要不要出现在记录页 / 概览页，都在这里定义。阈值达到 / 未达会以不同颜色展示。</p></div>
         </div>
         <div class="table-wrap" style="box-shadow:none;border-radius:10px">
           <table class="field-table">
-            <thead><tr><th>字段</th><th>分值</th><th>统计</th><th>阈值</th><th>记录页</th><th></th></tr></thead>
+            <thead><tr><th>字段</th><th>分值</th><th>统计</th><th>阈值</th><th>记录页</th><th>概览页</th><th></th></tr></thead>
             <tbody>${fieldRows()}</tbody>
           </table>
         </div>
@@ -153,6 +154,18 @@ export async function renderSettings() {
       } catch (e) { toast(e.message, "err"); }
     };
   });
+  host.querySelectorAll("[data-overview]").forEach(b => {
+    b.onclick = async () => {
+      const f = S.allFields.find(x => x.id === Number(b.dataset.overview));
+      if (!f) return;
+      try {
+        await api(`/api/fields/${f.id}`, { method: "PUT", body: { overview: !f.overview } });
+        await refreshMeta();
+        await renderSettings();
+        toast(f.overview ? "已从概览隐藏" : "已在概览显示", "ok");
+      } catch (e) { toast(e.message, "err"); }
+    };
+  });
   host.querySelectorAll("[data-restore]").forEach(b => {
     b.onclick = async () => {
       await api(`/api/fields/${b.dataset.restore}/restore`, { method: "POST" });
@@ -221,7 +234,7 @@ export function openFieldDialog(field) {
   const f = field || {
     name: "", group: "记录", type: "number", unit: "", options: [], optionsDetail: [],
     agg: "sum", direction: "up", period: "week", target: null, excellent: null,
-    quick: true, journal: true, weight: 5,
+    quick: true, journal: true, overview: true, weight: 5,
   };
   const dlg = document.getElementById("fieldDialog");
   const groups = [...new Set([...groupOrder(), "记录", "求职", "收入", "创作", "身体", "状态"])];
@@ -264,6 +277,9 @@ export function openFieldDialog(field) {
         </div>
         <div class="field"><label>置顶</label>
           <label class="switch" style="height:38px"><input type="checkbox" id="fdQuick" ${f.quick ? "checked" : ""}><i></i><span>放在记录页顶部</span></label>
+        </div>
+        <div class="field"><label>概览页</label>
+          <label class="switch" style="height:38px"><input type="checkbox" id="fdOverview" ${f.overview === false ? "" : "checked"}><i></i><span>在概览页显示</span></label>
         </div>
         <div class="field full" id="fdOptionsWrap" style="${f.type === "select" ? "" : "display:none"}">
           <label>下拉选项（每行一个，可带分值：<code>精力充沛 6</code>）</label>
@@ -345,6 +361,7 @@ export function openFieldDialog(field) {
       excellent: $("#fdExcellent").value === "" ? null : Number($("#fdExcellent").value),
       weight: $("#fdWeight").value === "" ? 0 : Number($("#fdWeight").value),
       journal: $("#fdJournal").checked,
+      overview: $("#fdOverview").checked,
       quick: $("#fdQuick").checked,
       options: parseOptionLines($("#fdOptions").value),
     };
