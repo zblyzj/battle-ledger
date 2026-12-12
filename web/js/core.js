@@ -189,3 +189,91 @@ export function disposeCharts() {
   S.chartInstances.forEach(c => { try { c.dispose(); } catch {} });
   S.chartInstances = [];
 }
+
+/* ---------- 统一的日期范围筛选（概览 / 投递共用） ---------- */
+export const RANGES = [
+  { key: "today", label: "今天" },
+  { key: "week", label: "本周" },
+  { key: "month", label: "本月" },
+  { key: "30d", label: "近 30 天" },
+  { key: "90d", label: "近 90 天" },
+  { key: "all", label: "全部" },
+];
+
+export function rangeOf(key) {
+  const today = todayStr();
+  if (key === "today") return { from: today, to: today };
+  if (key === "week") return { from: startOfWeek(today), to: today };
+  if (key === "month") return { from: startOfMonth(today), to: today };
+  if (key === "30d") return { from: addDays(today, -29), to: today };
+  if (key === "90d") return { from: addDays(today, -89), to: today };
+  const start = S.settings && S.settings.start_date;
+  return { from: start && start < today ? start : addDays(today, -729), to: today };
+}
+
+export function ensureRange() {
+  if (!S.range.from || !S.range.to) {
+    const r = rangeOf(S.range.key || "week");
+    S.range.from = r.from;
+    S.range.to = r.to;
+  }
+  if (S.range.from > S.range.to) S.range.from = S.range.to;
+  return S.range;
+}
+
+export function rangeDays() {
+  ensureRange();
+  return Math.max(1, diffDays(S.range.from, S.range.to) + 1);
+}
+
+export function rangeLabel() {
+  ensureRange();
+  if (S.range.from === S.range.to) return monthDayCN(S.range.from);
+  return `${monthDayCN(S.range.from)} – ${monthDayCN(S.range.to)}`;
+}
+
+export function rangeQuery() {
+  ensureRange();
+  return `from=${S.range.from}&to=${S.range.to}`;
+}
+
+export function rangeBarHTML() {
+  ensureRange();
+  const isCustom = S.range.key === "custom";
+  return `<div class="range-bar" data-range-bar>
+    <div class="seg">${RANGES.map(r => `<button data-range="${r.key}" class="${!isCustom && S.range.key === r.key ? "on" : ""}">${r.label}</button>`).join("")}<button data-range="custom" class="${isCustom ? "on" : ""}">自定义</button></div>
+    ${isCustom ? `<span class="range-custom">
+      <input type="date" data-range-from value="${esc(S.range.from)}">
+      <span>–</span>
+      <input type="date" data-range-to value="${esc(S.range.to)}">
+    </span>` : ""}
+    <span class="range-dates">${rangeLabel()} · 共 ${rangeDays()} 天</span>
+  </div>`;
+}
+
+export function bindRangeBar(host, onChange) {
+  const bar = host.querySelector("[data-range-bar]");
+  if (!bar) return;
+  bar.querySelectorAll("[data-range]").forEach(btn => {
+    btn.onclick = () => {
+      const key = btn.dataset.range;
+      if (key === "custom") { S.range.key = "custom"; onChange(); return; }
+      S.range.key = key;
+      const r = rangeOf(key);
+      S.range.from = r.from; S.range.to = r.to;
+      onChange();
+    };
+  });
+  const f = bar.querySelector("[data-range-from]");
+  const t = bar.querySelector("[data-range-to]");
+  if (!f || !t) return;
+  const apply = () => {
+    if (!f.value || !t.value) return;
+    let from = f.value, to = t.value;
+    if (from > to) { const tmp = from; from = to; to = tmp; }
+    S.range.from = from; S.range.to = to; S.range.key = "custom";
+    onChange();
+  };
+  f.onchange = apply;
+  t.onchange = apply;
+}

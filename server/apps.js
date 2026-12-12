@@ -1,7 +1,7 @@
 import { HttpError, todayStr, startOfWeek, endOfWeek, startOfMonth, endOfMonth, addDays, parseDate } from "./db.js";
 
 export const APP_STATUSES = ["已投递", "已查看", "沟通中", "面试", "Offer", "已拒绝", "无回应"];
-const RESPONDED = new Set(["已查看", "沟通中", "面试", "Offer", "已拒绝"]);
+const RESPONDED = new Set(["沟通中", "面试", "Offer", "已拒绝"]);
 const INTERVIEW = new Set(["面试", "Offer"]);
 
 export function normalizeDate(input, fallback = todayStr()) {
@@ -28,11 +28,13 @@ export function normalizeStatus(input) {
   if (!s) return "已投递";
   if (APP_STATUSES.includes(s)) return s;
   if (/offer|录用|入职/i.test(s)) return "Offer";
-  if (/面试|邀面|初面|复面|终面/i.test(s)) return "面试";
-  if (/沟通|回复|已聊|聊天/i.test(s)) return "沟通中";
+  if (/约面|面试|邀面|初面|复面|终面/i.test(s)) return "面试";
+  if (/无回应|未回复|没回复|已结束|沉底/i.test(s)) return "无回应";
+  if (/拒|不合适|未通过|淘汰|关闭|停止招聘/i.test(s)) return "已拒绝";
+  if (/回复|已回|回应|聊过|面谈/i.test(s)) return "沟通中";
   if (/查看|已读|感兴趣/i.test(s)) return "已查看";
-  if (/拒|不合适|未通过|淘汰|关闭/i.test(s)) return "已拒绝";
-  if (/无回应|未回复|已结束|沉底/i.test(s)) return "无回应";
+  // 「已沟通 / 聊过」在招聘 App 里通常只是点过「沟通」按钮，不等于对方回复，按已投递处理
+  if (/已沟通|沟通|已聊|聊天|打招呼/i.test(s)) return "已投递";
   if (/投递|已投|申请/i.test(s)) return "已投递";
   return "已投递";
 }

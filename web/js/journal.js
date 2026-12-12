@@ -1,5 +1,5 @@
 import {
-  S, api, esc, fmtNum, fmtSigned, ICONS, toast, openDialog, closeDialog, confirmAction,
+  S, api, esc, fmtNum, fmtSigned, ICONS, toast, openDialog, closeDialog, confirmAction, debounce,
   todayStr, addDays, startOfWeek, weekdayCN, weekdayShort, monthDayCN as md,
   fieldState, groupFields,
 } from "./core.js";
@@ -192,17 +192,75 @@ function entryHTML(e) {
   </article>`;
 }
 
-function timelineHTML() {
-  const q = (S.timelineQuery || "").trim().toLowerCase();
-  let list = S.entries;
-  if (q) {
-    list = list.filter(e => [e.date, e.summary, e.note, ...Object.values(e.values || {})].join(" ").toLowerCase().includes(q));
+const TL_RANGES = [
+  ["all", "全部时间"],
+  ["month", "本月"],
+  ["30d", "近 30 天"],
+  ["90d", "近 90 天"],
+  ["year", "本年"],
+  ["custom", "自定义"],
+];
+
+function tlFilter() {
+  const defaults = { q: "", range: "all", from: "", to: "", field: "all", has: "all", sort: "desc" };
+  S.timelineFilter = Object.assign(defaults, S.timelineFilter || {});
+  if (S.timelineQuery && !S.timelineFilter.q) S.timelineFilter.q = S.timelineQuery;
+  return S.timelineFilter;
+}
+
+function tlActive(tf) {
+  return !!(tf.q || tf.range !== "all" || tf.field !== "all" || tf.has !== "all");
+}
+
+function tlRange(tf) {
+  const today = todayStr();
+  if (tf.range === "month") return { from: today.slice(0, 8) + "01", to: today };
+  if (tf.range === "30d") return { from: addDays(today, -29), to: today };
+  if (tf.range === "90d") return { from: addDays(today, -89), to: today };
+  if (tf.range === "year") return { from: today.slice(0, 5) + "01-01", to: today };
+  if (tf.range === "custom" && tf.from && tf.to) {
+    return tf.from <= tf.to ? { from: tf.from, to: tf.to } : { from: tf.to, to: tf.from };
   }
+  return null;
+}
+
+function tlFieldName(id) {
+  const f = (S.fields || []).find(x => String(x.id) === String(id));
+  return f ? f.name : "";
+}
+
+function tlFiltered() {
+  const tf = tlFilter();
+  const q = (tf.q || "").trim().toLowerCase();
+  let list = S.entries.slice();
+  const r = tlRange(tf);
+  if (r) list = list.filter(e => e.date >= r.from && e.date <= r.to);
+  if (tf.field && tf.field !== "all") {
+    list = list.filter(e => {
+      const v = (e.values || {})[tf.field];
+      return v !== undefined && v !== null && v !== "";
+    });
+  }
+  if (tf.has === "text") list = list.filter(e => (e.summary || "").trim() || (e.note || "").trim());
+  if (tf.has === "score") list = list.filter(e => Number(e.score || 0) !== 0);
+  if (tf.has === "neg") list = list.filter(e => Number(e.score || 0) < 0);
+  if (q) {
+    list = list.filter(e => {
+      const hay = [e.date, e.summary, e.note, ...Object.entries(e.values || {}).map(([k, v]) => tlFieldName(k) + " " + v)].join(" ").toLowerCase();
+      return hay.includes(q);
+    });
+  }
+  if (tf.sort === "asc") list = list.slice().reverse();
+  return list;
+}
+
+function timelineHTML() {
+  const list = tlFiltered();
   if (!list.length) {
     if (!S.entries.length) {
       return `<div class="card empty"><div class="icon">${ICONS.book}</div><b>还没有记录</b>写下今天做了什么，哪怕只有一句。<br><button class="btn primary sm" data-empty-add>记下第一笔</button></div>`;
     }
-    return `<div class="empty"><b>没有匹配的记录</b>换个关键词试试。</div>`;
+    return `<div class="empty"><b>没有匹配的记录</b>换个关键词、范围或字段。<br><button class="btn ghost sm" data-tl-reset>清除筛选</button></div>`;
   }
   const groups = new Map();
   list.forEach(e => {
@@ -216,6 +274,162 @@ function timelineHTML() {
   }).join("");
 }
 
+function tlChipHTML(key, label) {
+  return `<span class="tl-chip">${esc(label)}<button data-tl-clear="${key}" aria-label="移除这个筛选">×</button></span>`;
+}
+
+function tlAppliedHTML() {
+  const tf = tlFilter();
+  const chips = [];
+  if (tf.q) chips.push(tlChipHTML("q", `“${tf.q}”`));
+  if (tf.range !== "all") {
+    const label = tf.range === "custom"
+      ? `${md(tf.from)} – ${md(tf.to)}`
+      : (TL_RANGES.find(r => r[0] === tf.range) || ["", "自定义"])[1];
+    chips.push(tlChipHTML("range", label));
+  }
+  if (tf.field !== "all") chips.push(tlChipHTML("field", `有「${tlFieldName(tf.field)}」`));
+  if (tf.has !== "all") chips.push(tlChipHTML("has", { text: "有文字", score: "有热力", neg: "负分日" }[tf.has] || ""));
+  if (!chips.length) return "";
+  return chips.join("") + `<button class="tl-clearall" data-tl-clear="all">清除全部</button>`;
+}
+
+function timelineToolsHTML() {
+  const tf = tlFilter();
+  const isCustom = tf.range === "custom";
+  return `<div class="tl-bar">
+    <div class="tl-main">
+      <h2 class="tl-title">时间线</h2>
+      <div class="tl-search">
+        ${ICONS.search}
+        <input id="timelineSearch" placeholder="搜日期、文字、字段…" value="${esc(tf.q)}" autocomplete="off" aria-label="搜索记录">
+        <button class="tl-clear ${tf.q ? "on" : ""}" id="tlSearchClear" aria-label="清空搜索">×</button>
+      </div>
+      <div class="tl-pills">
+        <label class="tl-pill ${tf.range !== "all" ? "on" : ""}"><span class="tl-k">时间</span><select id="tlRange" aria-label="时间范围">
+          ${TL_RANGES.map(([k, label]) => `<option value="${k}" ${tf.range === k ? "selected" : ""}>${label}</option>`).join("")}
+        </select></label>
+        <label class="tl-pill ${tf.field !== "all" ? "on" : ""}"><span class="tl-k">字段</span><select id="tlField" aria-label="按字段筛选">
+          <option value="all">全部字段</option>
+          ${(S.fields || []).map(f => `<option value="${f.id}" ${String(tf.field) === String(f.id) ? "selected" : ""}>有「${esc(f.name)}」</option>`).join("")}
+        </select></label>
+        <label class="tl-pill ${tf.has !== "all" ? "on" : ""}"><span class="tl-k">内容</span><select id="tlHas" aria-label="按内容筛选">
+          <option value="all" ${tf.has === "all" ? "selected" : ""}>全部</option>
+          <option value="text" ${tf.has === "text" ? "selected" : ""}>有文字</option>
+          <option value="score" ${tf.has === "score" ? "selected" : ""}>有热力</option>
+          <option value="neg" ${tf.has === "neg" ? "selected" : ""}>负分日</option>
+        </select></label>
+      </div>
+      <div class="tl-right">
+        <span class="tl-count" id="tlCount"></span>
+        <span class="tl-divider"></span>
+        <button class="tl-sort" id="tlSort" title="点击切换排序">
+          <span id="tlSortIcon">${tf.sort === "asc" ? ICONS.up : ICONS.down}</span>
+          <span id="tlSortLabel">${tf.sort === "asc" ? "最早在前" : "最新在前"}</span>
+        </button>
+      </div>
+    </div>
+    <div class="tl-date-row" id="tlDates" style="display:${isCustom ? "flex" : "none"}">
+      <span>自定义</span>
+      <input class="input sm" type="date" id="tlFrom" value="${esc(tf.from || addDays(todayStr(), -29))}">
+      <span>至</span>
+      <input class="input sm" type="date" id="tlTo" value="${esc(tf.to || todayStr())}">
+    </div>
+    <div class="tl-applied" id="tlApplied"></div>
+  </div>`;
+}
+function refreshTimeline() {
+  const tf = tlFilter();
+  const box = document.getElementById("timeline");
+  if (box) box.innerHTML = timelineHTML();
+  const count = document.getElementById("tlCount");
+  if (count) {
+    const n = tlFiltered().length;
+    count.textContent = tlActive(tf) ? `筛出 ${n} / 共 ${S.entries.length} 条` : `共 ${S.entries.length} 条`;
+  }
+  const applied = document.getElementById("tlApplied");
+  if (applied) {
+    applied.innerHTML = tlAppliedHTML();
+    applied.classList.toggle("on", tlActive(tf));
+  }
+  const clear = document.getElementById("tlSearchClear");
+  if (clear) clear.classList.toggle("on", !!tf.q);
+  const dates = document.getElementById("tlDates");
+  if (dates) dates.style.display = tf.range === "custom" ? "flex" : "none";
+  [["tlRange", "range"], ["tlField", "field"], ["tlHas", "has"]].forEach(([id, key]) => {
+    const sel = document.getElementById(id);
+    const pill = sel && sel.closest ? sel.closest(".tl-pill") : null;
+    if (pill) pill.classList.toggle("on", tf[key] !== "all");
+  });
+  bindTimelineActions();
+}
+
+function renderTimelineBar() {
+  const bar = document.querySelector(".tl-bar");
+  if (!bar) return;
+  bar.outerHTML = timelineToolsHTML();
+  bindTimeline();
+}
+
+function bindTimeline() {
+  tlFilter();
+  const q = document.getElementById("timelineSearch");
+  q.oninput = debounce(() => { S.timelineFilter.q = q.value; refreshTimeline(); }, 160);
+  const qc = document.getElementById("tlSearchClear");
+  if (qc) qc.onclick = () => { S.timelineFilter.q = ""; q.value = ""; refreshTimeline(); q.focus(); };
+
+  const range = document.getElementById("tlRange");
+  range.onchange = () => {
+    S.timelineFilter.range = range.value;
+    if (range.value === "custom") {
+      const fEl = document.getElementById("tlFrom");
+      const tEl = document.getElementById("tlTo");
+      if (!S.timelineFilter.from && fEl) S.timelineFilter.from = fEl.value;
+      if (!S.timelineFilter.to && tEl) S.timelineFilter.to = tEl.value;
+    }
+    refreshTimeline();
+  };
+
+  const from = document.getElementById("tlFrom");
+  const to = document.getElementById("tlTo");
+  const applyDates = () => {
+    S.timelineFilter.from = from.value;
+    S.timelineFilter.to = to.value;
+    refreshTimeline();
+  };
+  from.onchange = applyDates;
+  to.onchange = applyDates;
+
+  const field = document.getElementById("tlField");
+  field.onchange = () => { S.timelineFilter.field = field.value; refreshTimeline(); };
+
+  const has = document.getElementById("tlHas");
+  has.onchange = () => { S.timelineFilter.has = has.value; refreshTimeline(); };
+
+  const sort = document.getElementById("tlSort");
+  sort.onclick = () => {
+    S.timelineFilter.sort = S.timelineFilter.sort === "asc" ? "desc" : "asc";
+    const asc = S.timelineFilter.sort === "asc";
+    document.getElementById("tlSortLabel").textContent = asc ? "最早在前" : "最新在前";
+    document.getElementById("tlSortIcon").innerHTML = asc ? ICONS.up : ICONS.down;
+    refreshTimeline();
+  };
+
+  const applied = document.getElementById("tlApplied");
+  applied.onclick = (e) => {
+    const b = e.target.closest("[data-tl-clear]");
+    if (!b) return;
+    const key = b.dataset.tlClear;
+    if (key === "all") S.timelineFilter = { q: "", range: "all", from: "", to: "", field: "all", has: "all", sort: S.timelineFilter.sort };
+    else if (key === "q") S.timelineFilter.q = "";
+    else if (key === "range") { S.timelineFilter.range = "all"; S.timelineFilter.from = ""; S.timelineFilter.to = ""; }
+    else if (key === "field") S.timelineFilter.field = "all";
+    else if (key === "has") S.timelineFilter.has = "all";
+    renderTimelineBar();
+  };
+
+  refreshTimeline();
+}
 function statsLine() {
   const st = S.stats;
   if (!st) return "";
@@ -232,9 +446,9 @@ export async function renderJournal() {
   const host = document.getElementById("page-journal");
   host.innerHTML = `<div class="empty">加载中…</div>`;
   const today = todayStr();
-  const from = addDays(today, -400);
+  const from = addDays(today, -729);
   const [entries, stats] = await Promise.all([
-    api(`/api/entries?from=${from}&to=${today}&limit=900`),
+    api(`/api/entries?from=${from}&to=${today}&limit=3000`),
     api(`/api/stats?from=${startOfWeek(today)}&to=${today}`),
   ]);
   S.entries = entries;
@@ -251,10 +465,7 @@ export async function renderJournal() {
     </div>
     <div id="weekNav">${weekStrip()}</div>
     ${composerHTML()}
-    <div class="timeline-tools">
-      <h2>时间线</h2>
-      <div class="search">${ICONS.search}<input id="timelineSearch" placeholder="搜索记录…" value="${esc(S.timelineQuery || "")}"></div>
-    </div>
+    ${timelineToolsHTML()}
     <div id="timeline">${timelineHTML()}</div>`;
 
   bindComposer();
@@ -374,17 +585,6 @@ async function saveComposer() {
   }
 }
 
-function bindTimeline() {
-  const host = document.getElementById("page-journal");
-  const search = document.getElementById("timelineSearch");
-  search.oninput = () => {
-    S.timelineQuery = search.value;
-    document.getElementById("timeline").innerHTML = timelineHTML();
-    bindTimelineActions();
-  };
-  bindTimelineActions();
-}
-
 function bindTimelineActions() {
   const host = document.getElementById("page-journal");
   host.querySelectorAll("[data-edit]").forEach(b => {
@@ -416,6 +616,12 @@ function bindTimelineActions() {
   });
   host.querySelectorAll("[data-empty-add]").forEach(b => {
     b.onclick = () => { document.getElementById("composerSummary")?.focus(); };
+  });
+  host.querySelectorAll("[data-tl-reset]").forEach(b => {
+    b.onclick = () => {
+      S.timelineFilter = { q: "", range: "all", from: "", to: "", field: "all", has: "all", sort: "desc" };
+      renderJournal();
+    };
   });
 }
 

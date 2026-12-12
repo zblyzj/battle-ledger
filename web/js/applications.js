@@ -1,6 +1,7 @@
 import {
   S, api, esc, fmtNum, ICONS, toast, openDialog, closeDialog, confirmAction,
   todayStr, monthDayCN, weekdayShort, statusClass, debounce,
+  ensureRange, rangeBarHTML, bindRangeBar, rangeQuery,
 } from "./core.js";
 
 const COMMON_PLATFORMS = ["BOSS直聘", "猎聘", "前程无忧", "智联招聘", "拉勾", "脉脉", "领英", "公司官网", "内推"];
@@ -21,9 +22,9 @@ function appFiltered() {
 
 function statCards(st) {
   return `<div class="app-stats">
-    <div class="app-stat"><div class="k">总投递</div><div class="v">${st.total}<small>份</small></div></div>
-    <div class="app-stat"><div class="k">本周新增</div><div class="v">${st.thisWeek}<small>份</small></div></div>
-    <div class="app-stat"><div class="k">有回应率</div><div class="v">${st.responseRate}<small>%</small></div></div>
+    <div class="app-stat"><div class="k">本期投递</div><div class="v">${st.total}<small>份</small></div></div>
+    <div class="app-stat"><div class="k">有回应</div><div class="v">${st.responded}<small>份</small></div></div>
+    <div class="app-stat"><div class="k">本期有回应率</div><div class="v">${st.responseRate}<small>%</small></div></div>
     <div class="app-stat"><div class="k">面试</div><div class="v">${st.interviews}<small>场</small></div></div>
     <div class="app-stat"><div class="k">Offer</div><div class="v">${st.offers}<small>个</small></div></div>
   </div>`;
@@ -69,8 +70,10 @@ function tableHTML(rows) {
 
 export async function renderApplications() {
   const host = document.getElementById("page-applications");
+  ensureRange();
   host.innerHTML = `<div class="empty">加载中…</div>`;
-  const [apps, st] = await Promise.all([api("/api/applications?limit=3000"), api("/api/applications/stats")]);
+  const q = rangeQuery();
+  const [apps, st] = await Promise.all([api(`/api/applications?${q}&limit=3000`), api(`/api/applications/stats?${q}`)]);
   S.apps = apps;
   S.appStats = st;
   S.appFilter = S.appFilter || { q: "", status: "all", platform: "all" };
@@ -84,12 +87,14 @@ export async function renderApplications() {
       <div><h1>投递</h1><p class="sub">截图交给 AI，生成记录后贴进来。这里只做统计和跟进。</p></div>
       <div class="head-side">
         <button class="btn" id="importApps">${ICONS.upload}导入</button>
-        <a class="btn" href="/api/export.csv" download>${ICONS.download}CSV</a>
+        <a class="btn" href="/api/export.csv?${q}" download>${ICONS.download}CSV</a>
         <button class="btn primary" id="newApp">${ICONS.plus}新增</button>
       </div>
     </div>
+    ${rangeBarHTML()}
     ${statCards(st)}
     <div class="toolbar">
+      <span class="toolbar-label">列表内筛选</span>
       <div class="search">${ICONS.search}<input id="appSearch" placeholder="搜公司、职位、结果…" value="${esc(S.appFilter.q)}"></div>
       <select class="select sm" id="appStatus" style="width:auto">
         <option value="all">全部状态</option>
@@ -101,10 +106,11 @@ export async function renderApplications() {
       </select>
       <span class="spacer"></span>
       <div id="selBar" class="sel-bar"></div>
-      <span class="hint">共 ${rows.length} 条</span>
+      <span class="hint">筛后 ${rows.length} 条 / 本期 ${apps.length} 条</span>
     </div>
     <div id="appList">${tableHTML(rows)}</div>`;
 
+  bindRangeBar(host, () => renderApplications());
   document.getElementById("newApp").onclick = () => openAppDialog(null);
   document.getElementById("importApps").onclick = openImportDialog;
   document.getElementById("appSearch").oninput = debounce(e => {
